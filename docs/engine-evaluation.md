@@ -8,8 +8,8 @@ rerun them is at the end of this file.
 
 | Role | Recommended | Fallback |
 |---|---|---|
-| Assembler and linker | **zig** from the `ziglang` wheel (`zig cc`, LLVM's integrated assembler, then `zig ld.lld`), run as a subprocess | GNU `as`/`ld` from apt; or our own relocation step, which drops the linker |
-| Emulator | **icicle-emu** (SLEIGH-based), in-process, **JIT off** | pypcode plus our own p-code interpreter (~120 lines, slow) |
+| Assembler and linker | **zig** from the `ziglang` wheel (`zig clang`, LLVM's integrated assembler, then `zig ld.lld`), run as a subprocess | GNU `as`/`ld` from apt; or our own relocation step, which drops the linker |
+| Emulator | **icicle-emu** (SLEIGH-based), in-process, **JIT off** | Permissive: **armulator** (MIT, pure Python, about 80k insn/s). GPL, if you accept it: **unicorn** (GPL-2.0; see "If GPL is acceptable") |
 | Disassembler | **capstone 5.x** | pypcode's SLEIGH disassembler |
 | Test oracle only (never shipped; needs your OK) | unicorn 2.1 as a dev dependency, for differential tests | No oracle: hand-written expected values only |
 | Project license | **MIT** (reasons in "License") | Apache-2.0 |
@@ -39,6 +39,10 @@ Why this combination:
 - **Condition:** this recommendation depends on a run on the test Pi.
   Neither icicle nor zig has run on the Pi 5's 16K-page kernel yet.
 
+**Existing projects:** nothing found does the job whole, so building the
+kernel ourselves is still the plan; the engines are what we reuse. See
+"Existing permissive kernels and emulators".
+
 The second choice is GNU binutils as a subprocess (licensing below). It is
 the fastest assembler (3 ms per cell) and the smallest (7 MB). The catch is
 that it comes from apt, so `uv sync` alone doesn't give a working kernel,
@@ -65,7 +69,7 @@ and r3=0 on every working combination. The `svc` variant prints `hi\n`. A
 | Candidate | License, and our use | Maintained | Install: x86-64 / aarch64 Linux / macOS arm64 | `uv sync --locked` | Correctness | Errors | Per cell (asm+link, warm) |
 |---|---|---|---|---|---|---|---|
 | keystone 0.9.2 | Core GPL-2.0 (COPYING). Only the Python binding is BSD, which is what the PyPI classifier shows. In-process linking: **out** | Last release 2020-06; 243 open issues and PRs | No aarch64 or macOS-arm64 wheels; the sdist builds a wheel uv rejects | No | Reads decimal immediates as hex (from the brief) | No line numbers; can hang or segfault (from the brief) | Not measured; excluded |
-| **zig** (`ziglang` 0.17.1: zig, clang and lld) | zig is MIT; the bundled LLVM, clang and lld are Apache-2.0 WITH LLVM-exception. A subprocess, and permissive anyway: **OK** | PyPI release 2026-11-05. The GitHub `zig-pypi` repo is archived because the project moved off GitHub, but releases continue | Wheels for all three (and more); no sdist | **Yes** | `#10` is 10 and `#-10` is `mvn #9`. Literal pools (`ldr r1, =nums`), `.data`, `.asciz`, `.word`, `.byte`, `.hword`, `.space` and `.global` all work | **All** errors, with line, column, caret and candidate fixes. Warnings (such as a register list out of order) go to stderr with exit 0, so the kernel must show them | Linux arm64 **11 ms** (cold 67 ms); macOS 117 ms (the first call after install took 2.5 s) |
+| **zig** (`ziglang` 0.17.1: zig, clang and lld) | zig is MIT; the bundled LLVM, clang and lld are Apache-2.0 WITH LLVM-exception. A subprocess, and permissive anyway: **OK** | PyPI release 2026-11-05. The GitHub `zig-pypi` repo is archived because the project moved off GitHub, but releases continue | Wheels for all three (and more); no sdist | **Yes** | `#10` is 10 and `#-10` is `mvn #9`. Literal pools (`ldr r1, =nums`), `.data`, `.asciz`, `.word`, `.byte`, `.hword`, `.space` and `.global` all work | **All** errors, with line, column, caret and candidate fixes. Warnings (such as a register list out of order) go to stderr with exit 0, so the kernel must show them | With `zig clang`: Linux arm64 **6 ms** (cold 79 ms); macOS 69 ms. `zig cc` was slower (Linux 11 ms; macOS 117 ms, and its first call after install took 1.7–2.5 s) because it goes through zig's build cache. `zig clang` calls clang directly, skipping the cache, and that is also what made it work under Wine |
 | GNU as + ld (binutils 2.44, `binutils-arm-linux-gnueabihf`) | GPL-3.0, run as a **separate program**: OK, the same as invoking a compiler. We don't link it or ship it | Active (Debian trixie) | apt on Debian/Ubuntu (7 MB). macOS needs Homebrew or a cross build; not checked | No (system package) | Same results as zig on every test, including the cross-cell runs through icicle on Linux arm64 | **All** errors with **line numbers** (no column). Messages are terser, e.g. `invalid constant (12345) after fixup` for `#0x12345`, printed without the `0x` | Linux arm64 **3 ms** (cold 4 ms) |
 | LLVM `llvm-mc` + `ld.lld` (Debian LLVM 19) | Apache-2.0 WITH LLVM-exception, as a subprocess: **OK** | Active | apt: about 197 MB for llvm-19, libllvm19 and lld; Homebrew `llvm` and `lld` | No (system package) | Same results as zig; it's the same assembler | Same as zig | Linux arm64 **14 ms** (cold 19 ms) |
 | Apple clang (integrated assembler) | Apple's toolchain; subprocess | n/a | macOS only. It builds an ARM ELF `.o` (checked), but there's no ELF linker | No | Same as LLVM | Same as LLVM | Not measured |
@@ -162,6 +166,65 @@ icicle CPU:
 - **capstone:** has `CS_MODE_THUMB` and `CS_ARCH_ARM64`.
 - **pypcode:** ships `ARM:LE:32:v8T` and AArch64 specs.
 
+## Existing permissive kernels and emulators
+
+I searched PyPI and the web for an existing permissive ARM-assembly kernel or
+A32 emulator (the predecessor was excluded, by the clean-room rule).
+
+| Project | License | What it is | Status | Verdict |
+|---|---|---|---|---|
+| IArm (`DeepHorizons/iarm`, PyPI `iarm`) | MIT | A Jupyter kernel with its own interpreter for **ARMv6-M Thumb** (Cortex-M0+), not A32 | Last commit 2018-04; PyPI 0.1.0 (2016); 12 open issues | Not a base: wrong instruction set and unmaintained. Not read beyond its README |
+| **armulator** (`matan1008/armulator`) | MIT | A pure-Python ARMv6 emulator (A32 and Thumb) written from the architecture's pseudocode, with a system model (modes, MMU, exceptions). About 24,700 lines; no dependencies | 1.1.3 released 2023-08; one maintainer | **Best permissive fallback emulator.** On the differential test it agrees with unicorn on 16 of 17, with the same harmless `mrs` mode-bit difference, on macOS and Linux arm64. It runs about **80k insn/s**, similar to the p-code interpreter, so the 5 s limit allows roughly 400k instructions. It has no hooks, but the kernel drives `emulate_cycle()` itself, so trace and time limit are ours; `svc` is caught by replacing `call_supervisor` (`prototypes/run_armulator.py`). It must be started in ARM state: set `sctlr.te = 0` before `take_reset()` |
+| Other xeus or Calysto kernels (8085, LC-3) | Apache-2.0 / BSD | Assembly kernels for other teaching CPUs | — | Useful only as examples of kernel structure |
+
+No permissive Python A32 emulator faster than icicle turned up. `dynarmic`
+(0BSD, a C++ A32/A64 recompiler) has no Python bindings.
+
+## If GPL is acceptable
+
+You said GPL is acceptable if nothing permissive is suitable. It would
+change only the emulator: keystone stays out on quality grounds, and the
+assemblers above are already permissive or separate programs.
+
+- **unicorn 2.1** is the obvious GPL choice:
+  - It's mature and fast (2.5 G insn/s; 3 M insn/s with a per-instruction
+    Python hook).
+  - It has every hook the brief asks for.
+  - It has wheels for every platform here, Windows included.
+- **What it means for licensing:** the wheel and lock depend on a GPL-2.0
+  library loaded in-process, so the kernel as distributed has to be
+  GPL-2.0-compatible. Our own source can still be MIT, because MIT is
+  GPLv2-compatible, which Apache-2.0 is not. That's a further reason to pick
+  MIT now.
+- **When to switch:** only if icicle fails on the Pi *and* armulator's speed
+  proves too low for the labs.
+
+## Windows x86-64 (bonus)
+
+Windows wasn't required. I tested it under **wine-11.15 on this Mac**, with
+Windows Python 3.14.2 (amd64) running through Rosetta. That shows the Windows
+builds work, but not how they behave or perform on real Windows.
+
+| Engine | Windows x86-64 | Result |
+|---|---|---|
+| zig (`ziglang`) | `win_amd64` wheel (also `win_arm64`) | **Works** with `zig clang` and `zig ld.lld`: correct output and line-numbered errors. `zig cc` failed under Wine (`checking cache failed: manifest_create Unexpected`), so use `zig clang`. Under Wine and Rosetta it took about 770 ms per cell, which says nothing about real Windows |
+| icicle-emu | `win_amd64` wheel | **Works** with the JIT on and off: the test program and `svc` output are correct |
+| capstone | `win_amd64` wheel | **Works** |
+| unicorn | `win_amd64` wheel | **Works** (reference) |
+| armulator | Pure Python | Will run anywhere Python runs; not run under Wine |
+| pypcode | `win_amd64` wheel | In the lock; not run (my Wine Python was 3.14, and I'd fetched the 3.13 wheel) |
+| keystone | `win_amd64` wheel | Not run; excluded anyway |
+| GNU as/ld | No native package in Debian's sense; Arm's GNU toolchain and MSYS2 ship Windows builds | Not tested |
+| LLVM | Official Windows installers include clang and lld | Not tested |
+| QEMU user mode / native A32 | Not available on Windows | — |
+
+- **Windows lesson:** Windows won't delete a file that is still open. The
+  prototype now reads the linked ELF into memory before the temporary
+  directory goes away; it used to fail with `WinError 32`.
+- **Lock coverage:** `uv lock` already resolves every package for Windows,
+  and the lock has `win_amd64` wheels for all of them (pyelftools is pure
+  Python).
+
 ## Disassemblers
 
 | Candidate | License | Maintained | Install | Notes |
@@ -244,5 +307,11 @@ uv run python run_icicle.py prog.s svc.s fault.s loop.s   # JIT=0 on Linux aarch
 uv run python diff3.py              # differential test against unicorn
 uv run python xcell.py              # cross-cell persistence
 ASM=zig|gnu|llvm uv run python bench.py   # gnu/llvm need binutils / llvm+lld on PATH
+uv run --with armulator python diff_armulator.py   # armulator vs unicorn, and its speed
 JIT=0 uv run python ebench.py
+```
+
+```
+# Windows (bonus): with Windows Python and the wheels installed
+python wintest.py
 ```
