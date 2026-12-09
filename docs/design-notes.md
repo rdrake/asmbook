@@ -19,4 +19,6 @@ black-box facts only) and the owner's own Lab 10 notebook (in
 ## Phase-1 prototypes
 
 `prototypes/` is throwaway evaluation code, not the kernel. It may be
-deleted once the design is chosen.
+deleted once the design is chosen. Its own `pyproject.toml` depends on
+unicorn (GPL-2.0), as a differential-test oracle, and on pypcode. Neither is
+a dependency of the kernel package.

@@ -11,7 +11,7 @@ rerun them is at the end of this file.
 | Assembler and linker | **zig** from the `ziglang` wheel (`zig cc`, LLVM's integrated assembler, then `zig ld.lld`), run as a subprocess | GNU `as`/`ld` from apt; or our own relocation step, which drops the linker |
 | Emulator | **icicle-emu** (SLEIGH-based), in-process, **JIT off** | pypcode plus our own p-code interpreter (~120 lines, slow) |
 | Disassembler | **capstone 5.x** | pypcode's SLEIGH disassembler |
-| Test oracle only (never shipped) | unicorn 2.1 as a dev dependency, for differential tests | — |
+| Test oracle only (never shipped; needs your OK) | unicorn 2.1 as a dev dependency, for differential tests | No oracle: hand-written expected values only |
 | Project license | **MIT** (reasons in "License") | Apache-2.0 |
 
 Why this combination:
@@ -22,13 +22,22 @@ Why this combination:
   wheels for all three platforms for every package.
 - It runs the test program correctly. It persists state across cells:
   cross-cell calls, data and label redefinition. It reports every assembler
-  error with its line, column and a caret. It gives faults with their
-  addresses, `svc` write and exit, and a time limit.
+  error with its line, column and a caret. The exception is an **undefined
+  label**: only the link step catches that, without a line number, so the
+  kernel must recover the line itself (see "Notes for the design phase"). It
+  gives faults with their addresses, `svc` write and exit, and a time limit.
+  `reset()` gives a clean CPU in 0.01 ms, with new code at old addresses
+  taking effect.
 - **Main costs:**
   - The `ziglang` wheel takes 394 MB on disk. That is on the NFS root, not in
     RAM; a cell's assembler run peaks at 43 MB RSS.
   - icicle's Python binding has a single maintainer and is version 0.0.x.
-  - icicle's JIT fails on Linux aarch64, which is what the Pi runs.
+  - In the Linux arm64 VM (4K pages, Apple cores), icicle's JIT failed
+    (`JitError`) on every multi-instruction test program. A two-instruction
+    program did run with it on. I haven't investigated the cause. With the
+    JIT off, every test passes.
+- **Condition:** this recommendation depends on a run on the test Pi.
+  Neither icicle nor zig has run on the Pi 5's 16K-page kernel yet.
 
 The second choice is GNU binutils as a subprocess (licensing below). It is
 the fastest assembler (3 ms per cell) and the smallest (7 MB). The catch is
@@ -56,12 +65,12 @@ and r3=0 on every working combination. The `svc` variant prints `hi\n`. A
 | Candidate | License, and our use | Maintained | Install: x86-64 / aarch64 Linux / macOS arm64 | `uv sync --locked` | Correctness | Errors | Per cell (asm+link, warm) |
 |---|---|---|---|---|---|---|---|
 | keystone 0.9.2 | Core GPL-2.0 (COPYING). Only the Python binding is BSD, which is what the PyPI classifier shows. In-process linking: **out** | Last release 2020-06; 243 open issues and PRs | No aarch64 or macOS-arm64 wheels; the sdist builds a wheel uv rejects | No | Reads decimal immediates as hex (from the brief) | No line numbers; can hang or segfault (from the brief) | Not measured; excluded |
-| **zig** (`ziglang` 0.17.1: zig, clang and lld) | zig is MIT; the bundled LLVM, clang and lld are Apache-2.0 WITH LLVM-exception. A subprocess, and permissive anyway: **OK** | PyPI release 2026-11-05. The GitHub `zig-pypi` repo is archived because the project moved off GitHub, but releases continue | Wheels for all three (and more); no sdist | **Yes** | `#10` is 10 and `#-10` is `mvn #9`. Literal pools (`ldr r1, =nums`), `.data`, `.asciz`, `.word`, `.byte`, `.hword`, `.space` and `.global` all work | **All** errors, with line, column, caret and candidate fixes. Warnings (such as a register list out of order) go to stderr with exit 0, so the kernel must show them | Linux arm64 **11 ms** (cold 67 ms); macOS 117 ms (first call ever 2.5 s, before macOS caches the binary) |
-| GNU as + ld (binutils 2.44, `binutils-arm-linux-gnueabihf`) | GPL-3.0, run as a **separate program**: OK, the same as invoking a compiler. We don't link it or ship it | Active (Debian trixie) | apt on Debian/Ubuntu (7 MB). macOS needs Homebrew or a cross build; not checked | No (system package) | Same results as zig on every test | **All** errors with **line numbers** (no column). Messages are terser, e.g. `invalid constant (12345) after fixup` for `#0x12345`, printed without the `0x` | Linux arm64 **3 ms** (cold 4 ms) |
+| **zig** (`ziglang` 0.17.1: zig, clang and lld) | zig is MIT; the bundled LLVM, clang and lld are Apache-2.0 WITH LLVM-exception. A subprocess, and permissive anyway: **OK** | PyPI release 2026-11-05. The GitHub `zig-pypi` repo is archived because the project moved off GitHub, but releases continue | Wheels for all three (and more); no sdist | **Yes** | `#10` is 10 and `#-10` is `mvn #9`. Literal pools (`ldr r1, =nums`), `.data`, `.asciz`, `.word`, `.byte`, `.hword`, `.space` and `.global` all work | **All** errors, with line, column, caret and candidate fixes. Warnings (such as a register list out of order) go to stderr with exit 0, so the kernel must show them | Linux arm64 **11 ms** (cold 67 ms); macOS 117 ms (the first call after install took 2.5 s) |
+| GNU as + ld (binutils 2.44, `binutils-arm-linux-gnueabihf`) | GPL-3.0, run as a **separate program**: OK, the same as invoking a compiler. We don't link it or ship it | Active (Debian trixie) | apt on Debian/Ubuntu (7 MB). macOS needs Homebrew or a cross build; not checked | No (system package) | Same results as zig on every test, including the cross-cell runs through icicle on Linux arm64 | **All** errors with **line numbers** (no column). Messages are terser, e.g. `invalid constant (12345) after fixup` for `#0x12345`, printed without the `0x` | Linux arm64 **3 ms** (cold 4 ms) |
 | LLVM `llvm-mc` + `ld.lld` (Debian LLVM 19) | Apache-2.0 WITH LLVM-exception, as a subprocess: **OK** | Active | apt: about 197 MB for llvm-19, libllvm19 and lld; Homebrew `llvm` and `lld` | No (system package) | Same results as zig; it's the same assembler | Same as zig | Linux arm64 **14 ms** (cold 19 ms) |
 | Apple clang (integrated assembler) | Apple's toolchain; subprocess | n/a | macOS only. It builds an ARM ELF `.o` (checked), but there's no ELF linker | No | Same as LLVM | Same as LLVM | Not measured |
 | llvmlite 0.50 (LLVM in-process) | BSD-2 plus Apache-2.0 WITH LLVM-exception | Active | Wheels for all three | Yes | — | — | **Unusable:** it exports only the native asm parser. ARM inline asm hits `LLVM ERROR`, which **aborts the process** (`prototypes/llvmlite_probe.py`) |
-| ppci 0.5.8 (pure Python) | BSD-2 | Last release 2020-06 | Pure-Python wheel | Yes | Rejects `ldr r2, [r1, #4]` on Python 3.12 | Weak | **Unusable:** fails to import on Python 3.13+, because `cgitb` was removed |
+| ppci 0.5.8 (pure Python) | BSD-2 | Last release 2020-06 | Pure-Python wheel | Yes | Not GNU syntax: on Python 3.12 it rejects `mov r0, #10`, `.word` and `.asciz` (it accepts `ldr r2, [r1, #4]`) | Messages carry line and column | **Unusable:** fails to import on Python 3.13+, because `cgitb` was removed |
 
 **Notes for the design phase:**
 
@@ -73,6 +82,13 @@ and r3=0 on every working combination. The `svc` variant prints `hi\n`. A
 - **Hardware divide:** `sdiv` and `udiv` need a CPU that has them. Target
   `-mcpu=cortex_a76`, the Pi 5's core, and LLVM accepts them. With plain
   `armv7` it rejects them.
+- **Undefined labels:** neither assembler errors on an undefined label in a
+  separate object; only the link step does, with no line. Assembling with
+  `-g` gives a DWARF line table, so each relocation against an undefined
+  symbol maps to a cell line. This was checked with zig and GNU: `bl helpr`
+  mapped to line 3. For `ldr r1, =label`, the relocation sits in the literal
+  pool, so the line must come from the `ldr` that loads that pool entry, not
+  from the pool's address.
 - **Dropping the linker:** `ld.lld` and `ld` could be replaced by our own
   relocation step (R_ARM_ABS32, CALL/JUMP24 and MOVW/MOVT; about 100 lines).
   That would let any of the assemblers above produce the `.o`, Apple clang
@@ -122,11 +138,29 @@ icicle CPU:
 - **Writing executed code from Python** raises `SelfModifyingCode` if the
   page was already executed.
 - **Unmapping and remapping the page, or a guest `str` into code,** leaves
-  icicle running the *old* code (upstream issue icicle-emu#112, open, with
-  fixes in progress in #115 and #116).
+  icicle running the *old* code (upstream issue icicle-emu#112, open; PR #115,
+  also open, addresses self-modifying-code detection).
 - **Consequence:** each cell's code must go in a fresh page. Cells are
   appended and never patched in place, which the prototype does. Guest
   self-modifying code would run stale, so document it as unsupported.
+- **Redefinition is not patching:** a redefined label affects only cells
+  assembled later. Code assembled earlier keeps calling the old address
+  until it is re-run.
+- **Memory growth:** a page per cell run grows until reset. The prototype's
+  fixed 64 KiB text map holds only 16 runs, so the kernel should map pages on
+  demand and reset when space runs out.
+- **Same on Linux arm64:** cross-cell persistence, `reset()` and faults were
+  rerun in a trixie container with zig and with GNU as, with the JIT off. All
+  give the same results as on macOS. With the JIT on, every cell stops with
+  `UnhandledException`.
+
+### Later modes (Thumb, AArch64): what each engine claims, untested
+
+- **zig/LLVM and GNU:** both assemble Thumb-2 and AArch64.
+- **icicle:** accepts `thumbv7m` as a CPU name (checked) and lists `aarch64`.
+  Neither has been run.
+- **capstone:** has `CS_MODE_THUMB` and `CS_ARCH_ARM64`.
+- **pypcode:** ships `ARM:LE:32:v8T` and AArch64 specs.
 
 ## Disassemblers
 

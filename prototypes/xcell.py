@@ -1,4 +1,4 @@
-import sys, time, icicle as I
+import os, sys, time, icicle as I
 from session import Session
 cells = [
  ".data\nnums: .word 10, -10, 100\n.text\nhelper: add r3, r0, r2\nbx lr\n",
@@ -7,7 +7,7 @@ cells = [
  "mov r0, #10\nldr r1, =nums\nldr r2, [r1, #4]\nbl helper\n",
  "bl nosuch\n",
 ]
-s = Session(); e = I.Icicle("armv7a")
+s = Session(); e = I.Icicle("armv7a", jit=os.environ.get("JIT", "1") == "1")
 e.mem_map(0x10000, 0x10000, I.MemoryProtection.ExecuteReadWrite); e.mem_map(0x80000, 0x10000, I.MemoryProtection.ReadWrite)
 e.mem_map(0x7fff0000, 0x10000, I.MemoryProtection.ReadWrite); e.sp = 0x80000000
 for i, c in enumerate(cells):
