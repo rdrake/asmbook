@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from asmbook import arch
+from asmbook import arch, traps
 from asmbook.assemblers import Assembler, find_assembler
 from asmbook.emulators import Emulator, Icicle, MemoryAccessError, StopKind
 from asmbook.linker import END_LABEL, LinkedCell, LinkError, link
@@ -72,6 +72,7 @@ class Machine:
         self.assembler = assembler or find_assembler()
         self._new_emulator = emulator
         self.timeout = DEFAULT_TIMEOUT
+        self.checks = set(traps.CHECKS)  # which run-time checks are on (%check)
         self.reset()
 
     # --- state ------------------------------------------------------------------------------
@@ -85,6 +86,7 @@ class Machine:
         self._permissions: tuple[bool, bool] | None = None  # of the last allocation
         self._placed: list[_Placed] = []
         self._current = ""
+        self._checker = traps.Checker()
         self.cpu.map(STACK_TOP - STACK_SIZE, STACK_SIZE, writable=True, executable=False)
         self.cpu.set("sp", STACK_TOP)
         self.stack_top = STACK_TOP
@@ -142,6 +144,9 @@ class Machine:
         for section in cell.sections:
             if section.data:
                 self.cpu.write(section.address, bytes(section.data))
+            if section.executable:
+                for address in self._checker.watch(bytes(section.data), section.address):
+                    self.cpu.add_breakpoint(address)
         self.symbols.update(cell.symbols)
         self._placed.append(_Placed(label, cell, lines))
         self._current = label
@@ -187,11 +192,18 @@ class Machine:
         cpu = self.cpu
         deadline = time.monotonic() + self.timeout
         written = 0
+        self._checker.enabled = self.checks
+        self._checker.frames = []
+        resume = False
         try:
             while True:
-                stop = cpu.run(cell.end, BUDGET)
+                stop = cpu.run(cell.end, BUDGET, resume=resume)
+                resume = False
                 if stop.kind is StopKind.END:
                     return None
+                if stop.kind is StopKind.BREAKPOINT:
+                    self._checkpoint(stop.pc)
+                    resume = True
                 if stop.kind is StopKind.FAULT:
                     where = f" {stop.address:#x}" if stop.address is not None else ""
                     raise self._error_at("Fault", f"{stop.detail}{where}", stop.pc)
@@ -209,6 +221,15 @@ class Machine:
                     raise self._error_at("TimeLimit", msg, cpu.get("pc"))
         except KeyboardInterrupt:
             raise self._error_at("Interrupted", "interrupted", cpu.get("pc")) from None
+
+    def _checkpoint(self, pc: int) -> None:
+        """Run the checks for the watched instruction at pc, before it runs."""
+        try:
+            self._checker.check(pc, self.cpu.get, self._describe)
+        except traps.Violation as violation:
+            error = self._error_at(violation.name, violation.message, pc)
+            error.lines.extend(violation.hints)
+            raise error from None
 
     def _syscall(self, pc: int, output: Callable[[str, str], None]) -> tuple[int | None, int]:
         """Handle `svc` at pc. Return (exit status or None, bytes written)."""
@@ -246,6 +267,16 @@ class Machine:
             if line is not None and 0 < line <= len(placed.source):
                 return placed.label, line, placed.source[line - 1]
         return None
+
+    def _describe(self, address: int) -> str:
+        """Name a place for a message: a label, a line, or an address."""
+        names = [name for name, value in self.symbols.items() if value == address]
+        found = self.where(address)
+        if found is None:
+            return names[-1] if names else f"{address:#x}"
+        label, line, _text = found
+        place = f"line {line}" if label == self._current else f"{label}, line {line}"
+        return f"{names[-1]} ({place})" if names else place
 
     def _error_at(self, name: str, message: str, pc: int) -> CellError:
         found = self.where(pc)

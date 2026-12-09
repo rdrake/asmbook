@@ -10,7 +10,7 @@ import shlex
 from dataclasses import dataclass, field
 
 CELL_MAGICS = {"define"}
-BEFORE = {"reset", "timeout"}  # applied before the code runs
+BEFORE = {"reset", "timeout", "check"}  # applied before the code runs
 AFTER = {"regs", "flags", "mem", "stack", "assert"}  # applied after it, in order
 LINE_MAGICS = BEFORE | AFTER
 

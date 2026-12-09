@@ -77,6 +77,39 @@ cell text ──► Assembler ──► ELF .o ──► Linker ──► Emulat
     unsigned. A failed `%assert` fails the cell.
   - `%timeout <seconds>`: the run-time limit for this and later cells
     (default 5).
+  - `%check on|off [sp callee lr]`: turn run-time checks on or off for this
+    and later cells, all of them or those named; `%check` alone lists them.
+    Like `%timeout`, it survives `%reset`.
+
+## Run-time checks
+
+Checks stop the cell at the instruction with the bug, before it runs, rather
+than where a wrong value shows up later. They live in `traps.py`.
+
+- **How:** when a cell is linked, its code is decoded once and a breakpoint
+  goes on each instruction a check needs: loads and stores whose base is
+  `sp`, `bl`/`blr`, and `ret`. Everything else runs at full speed. Only those
+  instruction classes are decoded (loads and stores are op0 = x1x0, with the
+  base in bits 9:5 except for literal loads), so no disassembler is needed.
+  Literal pools in code get decoded too, but they never run.
+- **Cost:** a breakpoint hit costs about 2 µs; a loop with 100,000 stack
+  accesses takes about 0.2 s. Turning checks off doesn't remove the
+  breakpoints, so it saves nothing.
+- **`sp`** (`BusError`): a load or store through `sp` with `sp` not a multiple
+  of 16. Linux turns on the hardware's stack-alignment check for user
+  programs, so the Pi should raise SIGBUS there (not yet confirmed on a
+  Pi); icicle doesn't model the check.
+  Moving `sp` to a misaligned value is fine until it is used.
+- **Calls:** each `bl`/`blr` pushes a frame with its return address and
+  x19–x29 and `sp`. A `ret` to the top frame's return address pops it.
+  - **`callee`** (`CallingConventionError`): that `ret` finds x19–x29 or `sp`
+    changed.
+  - **`lr`** (`ReturnAddressError`): a `ret` goes somewhere else. If the
+    destination follows a `bl`, the message names that `bl` as the one that
+    overwrote `lr`. A `ret` to an older frame's return address pops back to
+    it without complaint.
+  - Frames start empty in each cell, so a cell's own top-level code is not
+    held to the convention.
 
 ## Errors fail the cell
 
@@ -92,6 +125,7 @@ Stream output written before the failure stays visible.
 | Time limit | `still running after 5 s at line N: <source> (endless loop?)` |
 | Unsupported `svc` | `unsupported system call <n> at line N` |
 | Interrupt | `interrupted at line N`; state is kept |
+| Run-time check | `BusError`, `CallingConventionError` or `ReturnAddressError` at line N, with a hint (see above) |
 
 **System calls:** `svc #0` with `x8` = 64 (`write`, to fd 1 or 2, shown as
 the cell's stdout or stderr) or 93 (`exit`, which ends the cell; a non-zero

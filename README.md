@@ -72,6 +72,11 @@ You also need an AArch64 assembler, and asmbook uses the first that works:
 - **Labels:** labels, data and subroutines stay defined for later cells.
 - **System calls:** `svc #0` supports `write` (`x8 = 64`, fd 1 or 2) and
   `exit` (`x8 = 93`).
+- **Run-time checks** stop a cell at the line with the bug: a load or store
+  through `sp` when `sp` is not a multiple of 16 (a Pi stops there with "Bus
+  error"); a function that returns with x19–x29 or `sp` changed; and a `ret`
+  that doesn't go back to the caller, usually because a nested `bl`
+  overwrote `lr`. Each is on by default.
 
 | Magic | What it does |
 |---|---|
@@ -82,6 +87,7 @@ You also need an AArch64 assembler, and asmbook uses the first that works:
 | `%assert <expression>` | fail the cell unless the expression holds, e.g. `%assert x0 == 55 and z == 1` |
 | `%reset` | clean CPU, memory and labels, without restarting the kernel |
 | `%timeout <seconds>` | run-time limit (default 5 s) |
+| `%check [on\|off] [sp callee lr]` | turn run-time checks on or off (all, or those named); alone, list them |
 | `%%define` (first line) | assemble and keep labels, but don't run |
 
 **Example notebooks** are in [`examples/`](examples/): a tour of the
