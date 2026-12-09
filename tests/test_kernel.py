@@ -26,8 +26,8 @@ done:
 
 
 def test_language_info(kernel: Kernel) -> None:
-    kernel.client.kernel_info()
-    info = kernel.client.get_shell_msg(timeout=30)["content"]["language_info"]
+    msg_id = kernel.client.kernel_info()
+    info = kernel.reply_to(msg_id)["content"]["language_info"]
     assert info["mimetype"] == "text/x-armasm"
     assert info["file_extension"] == ".s"
 
@@ -181,8 +181,7 @@ def test_interrupt_fails_the_cell_and_keeps_state(fresh: Kernel) -> None:
     msg_id = fresh.client.execute("%timeout 60\nloop: b loop\n")
     time.sleep(1.0)
     fresh.manager.interrupt_kernel()
-    reply = fresh.client.get_shell_msg(timeout=30)
-    assert reply["parent_header"]["msg_id"] == msg_id
+    reply = fresh.reply_to(msg_id, timeout=30)
     assert reply["content"]["ename"] == "Interrupted"
     assert fresh.run("%timeout 5\n%assert x4 == 4").ok
 

@@ -92,8 +92,18 @@ class Kernel:
                 reply.errors.append(content)
             elif kind == "status" and content["execution_state"] == "idle":
                 break
-        reply.content = self.client.get_shell_msg(timeout=timeout)["content"]
+        reply.content = self.reply_to(msg_id, timeout=timeout)["content"]
         return reply
+
+    def reply_to(self, msg_id: str, *, timeout: float = 60) -> dict[str, Any]:
+        """Return the shell reply to `msg_id`, skipping stale replies.
+
+        Start-up readiness checks can leave extra kernel_info replies queued.
+        """
+        while True:
+            msg = self.client.get_shell_msg(timeout=timeout)
+            if msg["parent_header"].get("msg_id") == msg_id:
+                return msg
 
 
 @pytest.fixture(scope="module")
