@@ -1,5 +1,10 @@
 # Engine evaluation: assembler, emulator, disassembler
 
+> **Decided 2026-12-09:** AArch64, pluggable engines, MIT, the name
+> `asmbook`; see ["Decision"](#decision-2026-12-09-aarch64-pluggable-mvp-first)
+> and [`design.md`](design.md). The summary just below is the earlier
+> 32-bit (A32) recommendation, kept as a record.
+
 Phase 1 of a clean-room, permissively licensed Jupyter kernel for ARM
 assembly. Measured 2026-12-09. The prototypes are in `prototypes/`, and how to
 rerun them is at the end of this file.

@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 FORMATS = ("dec", "signed", "hex", "bin", "char")
 UNITS = {"b": 1, "h": 2, "w": 4, "g": 8}
+MAX_ITEMS = 1024  # %mem values and %stack slots shown at most
 ALL_NAMES = (
     *arch.GPRS,
     *(f"w{i}" for i in range(31)),
@@ -160,6 +161,9 @@ def memory(machine: Machine, args: list[str]) -> View:
         else:
             msg = f"unexpected '{arg}' (count, b|h|w|g, or a format)"
             raise ViewError(msg)
+    if not 0 < count <= MAX_ITEMS:
+        msg = f"count must be 1 to {MAX_ITEMS}"
+        raise ViewError(msg)
     size = UNITS[unit]
     data = machine.read(start, count * size)
     per_row = max(1, 16 // size) if fmt != "bin" else 1
@@ -194,7 +198,11 @@ def stack(machine: Machine, args: list[str]) -> View:
     if sp >= top:
         return View("(stack is empty)", "<i>(stack is empty)</i>")
     lines = []
-    for address in range(top - 8, sp - 1, -8):
+    slots = range(top - 8, sp - 1, -8)
+    if len(slots) > MAX_ITEMS:
+        lines.append(f"({len(slots) - MAX_ITEMS} older slots not shown)")
+        slots = slots[-MAX_ITEMS:]
+    for address in slots:
         value = int.from_bytes(machine.read(address, 8), "little")
         marker = "  <- sp" if address == sp else ""
         lines.append(f"{address:#010x}:  {format_value(value, 8, fmt)}{marker}")

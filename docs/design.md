@@ -33,14 +33,16 @@ cell text ──► Assembler ──► ELF .o ──► Linker ──► Emulat
 | Region | Start | Permissions | Growth |
 |---|---|---|---|
 | null guard | 0x0 to 0x400000 | unmapped | — |
-| text | 0x400000 | read+execute | each cell gets fresh pages, mapped on demand |
-| data, rodata, bss | 0x10000000 | read+write | allocated per section with its alignment, mapped on demand |
+| program (code and data) | 0x400000, 32 MiB | per page: code read+execute, data read+write, rodata read-only | each cell gets fresh pages for its code, then pages for its data |
 | stack | 1 MiB below 0x80000000 | read+write | `sp` starts at 0x80000000 |
 
+- **Why code and data together:** a cell's data sits right after its code,
+  so `adr` (±1 MiB) reaches it and recent cells' data. For data further
+  away, the link error names the line and suggests `ldr x1, =label`, or
+  `adrp` with `:lo12:`, both of which reach anywhere.
 - **Why fresh pages:** code is never patched in place. A guest store into
   code is a fault (`SelfModifyingCode`), not stale code.
-- **When space runs out:** text and data each get 16 MiB, and running out is
-  a clear error that suggests `%reset`.
+- **When space runs out:** that's a clear error that suggests `%reset`.
 
 ## Cells
 
@@ -84,7 +86,8 @@ Stream output written before the failure stays visible.
 | Failure | Message |
 |---|---|
 | Assembler error | every error, each as `line N: <message>` with the cell line quoted |
-| Undefined label | `line N: undefined label 'x'`. The line comes from the `-g` line table; for `ldr x0, =x` it's the line of the `ldr` that loads that pool entry |
+| Undefined label | `line N: undefined label 'x'`, where N is the first cell line that mentions `x` outside a comment |
+| Other link error (such as a label too far away) | the line comes from the `-g` line table at the instruction being patched |
 | Memory fault | `fault at <address>: <kind> <address>`, then `line N: <source>` |
 | Time limit | `still running after 5 s at line N: <source> (endless loop?)` |
 | Unsupported `svc` | `unsupported system call <n> at line N` |
@@ -103,5 +106,17 @@ status is printed). Anything else is the error above.
 - **Kernelspec:** shipped in the wheel under
   `share/jupyter/kernels/asmbook/`.
 - **Silent executions:** they still run, and send no output.
-- **Later:** completion, Shift-Tab help, disassembly, trace, the encoding
-  explainer, and A32 and Thumb profiles.
+- **Later** (not in the MVP):
+  - completion and Shift-Tab help;
+  - syntax highlighting beyond the `gas` mode;
+  - disassembly, trace and the encoding explainer;
+  - A32 and Thumb profiles.
+
+## The icicle spec fix
+
+icicle compiles Ghidra's AArch64 SLEIGH spec when a CPU starts, and its
+compiler reads one line differently from Ghidra's, so 64-bit
+`LDR Xt, <literal>` loaded only 4 bytes. asmbook builds a copy of the spec
+with that line made explicit (`*:8`). There is one copy per user and icicle
+version, in the temporary directory, and it's reused only if it is still the
+user's private directory. The build checks that the original line is there.
