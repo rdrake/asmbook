@@ -6,10 +6,12 @@ package, an interpreter of our own) implement the same `Emulator` protocol.
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import importlib.metadata
 import os
 import shutil
+import stat
 import tempfile
 from dataclasses import dataclass
 from enum import Enum
@@ -101,39 +103,59 @@ class SpecError(RuntimeError):
     """icicle's bundled spec is not the one the fix was written for."""
 
 
+def _build_spec(into: Path) -> None:
+    """Copy icicle's AArch64 spec into `into` and apply the fix."""
+    source = Path(icicle.__file__).parent / "Ghidra" / "Processors" / "AARCH64"
+    target = into / "Ghidra" / "Processors" / "AARCH64"
+    shutil.copytree(source, target)
+    sinc = target / "data" / "languages" / "AARCH64base.sinc"
+    text = sinc.read_text(encoding="utf-8")
+    if text.count(_SPEC_LINE) != 1:
+        msg = "icicle's AArch64 spec changed: re-check the LDR (literal) fix in emulators.py"
+        raise SpecError(msg)
+    sinc.write_text(text.replace(_SPEC_LINE, _SPEC_LINE.replace("*:4", "*:8")), encoding="utf-8")
+
+
+def _private(path: Path) -> bool:
+    """Tell whether `path` is a real directory that only this user can write to."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    owner = getattr(os, "getuid", None)
+    return (
+        stat.S_ISDIR(info.st_mode)
+        and (owner is None or info.st_uid == owner())
+        and not info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+    )
+
+
 def _patched_spec() -> Path:
     """Return a GHIDRA_SRC directory holding icicle's AArch64 spec with the fix applied.
 
-    The copy is shared by every kernel using this icicle version and built once, with an
-    atomic rename, in the temporary directory.
+    One copy per user and icicle version is shared between kernels. It is built in a
+    private directory (mode 0700) and renamed into place, and reused only if it is still
+    this user's private directory; otherwise the kernel builds its own copy.
     """
     global _spec_root  # noqa: PLW0603 - one lookup per process
     if _spec_root is not None:
         return _spec_root
     version = importlib.metadata.version("icicle-emu")
-    root = (
-        Path(tempfile.gettempdir())
-        / f"asmbook-ghidra-{version}-{os.getuid() if hasattr(os, 'getuid') else 0}"
-    )
-    if not (root / "Ghidra" / "Processors" / "AARCH64").is_dir():
-        building = Path(tempfile.mkdtemp(prefix="asmbook-ghidra-build-"))
+    user = os.getuid() if hasattr(os, "getuid") else 0
+    root = Path(tempfile.gettempdir()) / f"asmbook-ghidra-{version}-{user}"
+    if not root.exists():
+        building = Path(tempfile.mkdtemp(prefix="asmbook-ghidra-build-"))  # mode 0700
         try:
-            source = Path(icicle.__file__).parent / "Ghidra" / "Processors" / "AARCH64"
-            target = building / "Ghidra" / "Processors" / "AARCH64"
-            shutil.copytree(source, target)
-            sinc = target / "data" / "languages" / "AARCH64base.sinc"
-            text = sinc.read_text(encoding="utf-8")
-            if text.count(_SPEC_LINE) != 1:
-                msg = (
-                    "icicle's AArch64 spec changed: re-check the LDR (literal) fix in emulators.py"
-                )
-                raise SpecError(msg)
-            fixed = _SPEC_LINE.replace("*:4", "*:8")
-            sinc.write_text(text.replace(_SPEC_LINE, fixed), encoding="utf-8")
+            _build_spec(building)
             with contextlib.suppress(OSError):  # another kernel finished first: use its copy
                 building.rename(root)
         finally:
             shutil.rmtree(building, ignore_errors=True)
+    done = root / "Ghidra" / "Processors" / "AARCH64"
+    if not (_private(root) and done.is_dir() and not done.is_symlink()):
+        root = Path(tempfile.mkdtemp(prefix="asmbook-ghidra-"))  # not ours: build privately
+        atexit.register(shutil.rmtree, root, ignore_errors=True)
+        _build_spec(root)
     _spec_root = root
     return root
 

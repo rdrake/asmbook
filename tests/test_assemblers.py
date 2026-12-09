@@ -101,3 +101,10 @@ def test_far_adr_names_its_line_and_a_fix(machine: Machine) -> None:
         machine.execute("nop\nadr x1, far\n")
     assert caught.value.lines[0].startswith("line 2:")
     assert "ldr x1, =label" in caught.value.message
+
+
+def test_spec_copy_is_private() -> None:
+    from asmbook import emulators  # noqa: PLC0415
+
+    root = emulators._patched_spec()  # noqa: SLF001
+    assert emulators._private(root)  # noqa: SLF001
