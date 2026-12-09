@@ -20,15 +20,13 @@ jobs:
           # aarch64 Linux, like the Pi: the native GNU `as`
           - os: ubuntu-24.04-arm
             packages: binutils
-          # Apple silicon: the preinstalled clang
-          - os: macos-15
-            packages: ""
+          # macOS runs in macos.yml, apart from this workflow: GitHub's macOS
+          # arm64 runners are often unavailable, and that must not fail CI
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Install an AArch64 assembler
-        if: matrix.packages != ''
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ${{ matrix.packages }}
       - run: uv sync --locked
       - run: uv run ruff format --check .
