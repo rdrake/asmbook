@@ -36,7 +36,7 @@ finds it with no extra step:
 
 ```
 uvx --from jupyterlab --with asmbook jupyter-lab     # run once
-uv tool install jupyterlab --with asmbook            # or keep it installed
+uv tool install jupyterlab --with asmbook            # or keep it: then run jupyter-lab
 uv pip install asmbook jupyterlab                    # or into your own venv
 ```
 
@@ -50,7 +50,9 @@ python -m asmbook install --prefix <dir> [--name <name>] [--display-name <text>]
 ```
 
 This kernelspec names that Python by its full path, so the kernel runs in the
-environment you installed asmbook in, whichever Jupyter starts it.
+environment you installed asmbook in, whichever Jupyter starts it. Run it from
+an environment that stays put (a venv, a project, `uv tool`), not a one-off
+`uvx`, whose Python lives in a cache that can be cleared.
 
 You also need an AArch64 assembler, and asmbook uses the first that works:
 
