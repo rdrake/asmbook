@@ -17,6 +17,7 @@ asmbook-kernel = "asmbook.__main__:main"
 
 [dependency-groups]
 dev = [
+    "jupyterlab>=4.4",  # `uv run jupyter lab` sees the kernelspec in .venv
     "nbclient>=0.10",
     "nbformat>=5.10",
     "pytest>=8",

@@ -28,13 +28,29 @@ done:
 
 ## Install
 
-asmbook is not on PyPI yet. Install it from a checkout or a wheel:
+asmbook is not on PyPI yet, so give a checkout or a wheel where these say
+`asmbook`.
+
+The kernelspec ships in the wheel, so a Jupyter **in the same environment**
+finds it with no extra step:
 
 ```
-uv pip install <checkout or wheel>
+uvx --from jupyterlab --with asmbook jupyter-lab     # run once
+uv tool install jupyterlab --with asmbook            # or keep it installed
+uv pip install asmbook jupyterlab                    # or into your own venv
 ```
 
-The kernelspec ships in the wheel, so there is no separate install step.
+To use asmbook from a Jupyter **in another environment** (VS Code, a
+JupyterLab you already have), install it anywhere and register it:
+
+```
+python -m asmbook install            # for this user (the default)
+python -m asmbook install --sys-prefix
+python -m asmbook install --prefix <dir> [--name <name>] [--display-name <text>]
+```
+
+This kernelspec names that Python by its full path, so the kernel runs in the
+environment you installed asmbook in, whichever Jupyter starts it.
 
 You also need an AArch64 assembler, and asmbook uses the first that works:
 
@@ -88,7 +104,13 @@ that icicle uses.
 uv sync --locked
 uv run ruff format --check . && uv run ruff check . && uv run ty check
 uv run pytest
+uv run jupyter lab examples/     # JupyterLab is in the dev group
 ```
+
+Restart the kernel to pick up an edit in `src/`. Don't use `uv run --with
+jupyterlab` here: uv links its own `share/jupyter` into the overlay, which
+hides the asmbook kernelspec in `.venv`
+([astral-sh/uv#15219](https://github.com/astral-sh/uv/issues/15219)).
 
 unicorn (GPL-2.0) is a **test-only** dependency: the differential tests use
 it to check icicle's results. It is never a runtime dependency of the

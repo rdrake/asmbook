@@ -103,8 +103,14 @@ status is printed). Anything else is the error above.
   wrapper-kernel pattern.
 - **Language info:** `name: armasm`, `mimetype: text/x-armasm`,
   `file_extension: .s`, `pygments_lexer: gas`, `codemirror_mode: gas`.
-- **Kernelspec:** shipped in the wheel under
-  `share/jupyter/kernels/asmbook/`.
+- **Kernelspec:** two routes, as octave_kernel does.
+  - **Shipped in the wheel** under `share/jupyter/kernels/asmbook/`, with
+    `argv[0] = python`. jupyter_client swaps that for its own interpreter,
+    so this spec serves a Jupyter in the same environment.
+  - **`python -m asmbook install`** writes the same spec with the full path
+    of the installing Python. A Jupyter in any environment can then run
+    the kernel. The tests install through this route, and a test keeps the
+    shipped file equal to `kernel_spec("python")`.
 - **Silent executions:** they still run, and send no output.
 - **Later** (not in the MVP):
   - completion and Shift-Tab help;

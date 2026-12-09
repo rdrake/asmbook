@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-import json
 import queue
-import sys
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from jupyter_client.manager import start_new_kernel
+
+from asmbook.install import install
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -25,20 +25,9 @@ KERNEL_NAME = "asmbook-test"
 def kernelspec(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     """Install a kernelspec that runs this checkout's asmbook with this Python."""
     root: Path = tmp_path_factory.mktemp("jupyter")
-    spec = root / "kernels" / KERNEL_NAME
-    spec.mkdir(parents=True)
-    (spec / "kernel.json").write_text(
-        json.dumps(
-            {
-                "argv": [sys.executable, "-m", "asmbook", "-f", "{connection_file}"],
-                "display_name": "asmbook (tests)",
-                "language": "armasm",
-                "interrupt_mode": "signal",
-            }
-        )
-    )
+    install(prefix=str(root), name=KERNEL_NAME, display_name="asmbook (tests)")
     with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("JUPYTER_PATH", str(root))
+        patch.setenv("JUPYTER_PATH", str(root / "share" / "jupyter"))
         yield KERNEL_NAME
 
 
