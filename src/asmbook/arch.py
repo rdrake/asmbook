@@ -88,7 +88,7 @@ def apply_relocation(data: bytearray, offset: int, kind: str, target: int, place
         low, bits = _BRANCHES[kind]
         delta = target - place
         if delta % 4 or not _fits_signed(delta >> 2, bits):
-            msg = f"branch or load target out of range ({kind})"
+            msg = "label too far away for this branch or load: use `ldr x1, =label` and `br x1`"
             raise RelocationError(msg)
         word = _insert(word, delta >> 2, low, bits)
     elif kind in {"ADR_PREL_LO21", "ADR_PREL_PG_HI21", "ADR_PREL_PG_HI21_NC"}:
@@ -97,7 +97,10 @@ def apply_relocation(data: bytearray, offset: int, kind: str, target: int, place
         else:
             delta = ((target & ~0xFFF) - (place & ~0xFFF)) >> 12
         if kind != "ADR_PREL_PG_HI21_NC" and not _fits_signed(delta, 21):
-            msg = f"adr/adrp target out of range ({kind})"
+            msg = (
+                "label too far away for adr (+-1 MiB): use `ldr x1, =label`, "
+                "or `adrp x1, label` then `add x1, x1, :lo12:label`"
+            )
             raise RelocationError(msg)
         word = _insert(_insert(word, delta, 29, 2), delta >> 2, 5, 19)
     elif kind == "ADD_ABS_LO12_NC":

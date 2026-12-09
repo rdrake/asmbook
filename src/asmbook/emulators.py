@@ -6,7 +6,8 @@ package, an interpreter of our own) implement the same `Emulator` protocol.
 
 from __future__ import annotations
 
-import atexit
+import contextlib
+import importlib.metadata
 import os
 import shutil
 import tempfile
@@ -101,21 +102,38 @@ class SpecError(RuntimeError):
 
 
 def _patched_spec() -> Path:
-    """Return a GHIDRA_SRC directory holding icicle's AArch64 spec with the fix applied."""
-    global _spec_root  # noqa: PLW0603 - one copy per process
+    """Return a GHIDRA_SRC directory holding icicle's AArch64 spec with the fix applied.
+
+    The copy is shared by every kernel using this icicle version and built once, with an
+    atomic rename, in the temporary directory.
+    """
+    global _spec_root  # noqa: PLW0603 - one lookup per process
     if _spec_root is not None:
         return _spec_root
-    source = Path(icicle.__file__).parent / "Ghidra" / "Processors" / "AARCH64"
-    root = Path(tempfile.mkdtemp(prefix="asmbook-ghidra-"))
-    atexit.register(shutil.rmtree, root, ignore_errors=True)
-    target = root / "Ghidra" / "Processors" / "AARCH64"
-    shutil.copytree(source, target)
-    sinc = target / "data" / "languages" / "AARCH64base.sinc"
-    text = sinc.read_text(encoding="utf-8")
-    if text.count(_SPEC_LINE) != 1:
-        msg = "icicle's AArch64 spec changed: re-check the LDR (literal) fix in emulators.py"
-        raise SpecError(msg)
-    sinc.write_text(text.replace(_SPEC_LINE, _SPEC_LINE.replace("*:4", "*:8")), encoding="utf-8")
+    version = importlib.metadata.version("icicle-emu")
+    root = (
+        Path(tempfile.gettempdir())
+        / f"asmbook-ghidra-{version}-{os.getuid() if hasattr(os, 'getuid') else 0}"
+    )
+    if not (root / "Ghidra" / "Processors" / "AARCH64").is_dir():
+        building = Path(tempfile.mkdtemp(prefix="asmbook-ghidra-build-"))
+        try:
+            source = Path(icicle.__file__).parent / "Ghidra" / "Processors" / "AARCH64"
+            target = building / "Ghidra" / "Processors" / "AARCH64"
+            shutil.copytree(source, target)
+            sinc = target / "data" / "languages" / "AARCH64base.sinc"
+            text = sinc.read_text(encoding="utf-8")
+            if text.count(_SPEC_LINE) != 1:
+                msg = (
+                    "icicle's AArch64 spec changed: re-check the LDR (literal) fix in emulators.py"
+                )
+                raise SpecError(msg)
+            fixed = _SPEC_LINE.replace("*:4", "*:8")
+            sinc.write_text(text.replace(_SPEC_LINE, fixed), encoding="utf-8")
+            with contextlib.suppress(OSError):  # another kernel finished first: use its copy
+                building.rename(root)
+        finally:
+            shutil.rmtree(building, ignore_errors=True)
     _spec_root = root
     return root
 

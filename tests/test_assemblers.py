@@ -81,3 +81,23 @@ def test_store_into_code_is_a_fault(machine: Machine) -> None:
     with pytest.raises(CellError) as caught:
         machine.execute("adr x1, here\nldr w2, =0xd2800040\nstr w2, [x1]\nhere: mov x0, #1\n")
     assert caught.value.name == "Fault"
+
+
+def test_adr_reaches_the_cells_data(machine: Machine) -> None:
+    machine.execute('.data\nmsg: .ascii "hi\\n"\n.text\nadr x1, msg\n')
+    assert machine.registers()["x1"] == machine.symbols["msg"]
+
+
+def test_rodata_is_read_only(machine: Machine) -> None:
+    with pytest.raises(CellError) as caught:
+        machine.execute(".section .rodata\nk: .quad 1\n.text\nldr x1, =k\nstr xzr, [x1]\n")
+    assert caught.value.name == "Fault"
+    assert "line 5" in caught.value.message
+
+
+def test_far_adr_names_its_line_and_a_fix(machine: Machine) -> None:
+    machine.execute(".data\nfar: .quad 1\n.space 0x180000\n")  # 1.5 MiB: next code is out of reach
+    with pytest.raises(CellError) as caught:
+        machine.execute("nop\nadr x1, far\n")
+    assert caught.value.lines[0].startswith("line 2:")
+    assert "ldr x1, =label" in caught.value.message

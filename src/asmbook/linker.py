@@ -74,12 +74,12 @@ class LinkedCell:
 def link(
     obj: bytes,
     source: str,
-    allocate: Callable[[str, int, int, bool], int],
+    allocate: Callable[[str, int, int, bool, bool], int],
     known: Mapping[str, int],
 ) -> LinkedCell:
     """Place and relocate `obj`.
 
-    `allocate(name, size, alignment, executable)` returns an address for a
+    `allocate(name, size, alignment, executable, writable)` returns an address for a
     section. `known` maps labels from earlier cells to addresses. `source` is
     the cell text, used to blame a line for an undefined label.
     """
@@ -95,9 +95,10 @@ def link(
             continue
         nobits = section["sh_type"] == "SHT_NOBITS"
         data = bytearray(section["sh_size"]) if nobits else bytearray(section.data())
-        executable = bool(flags & SHF_EXECINSTR)
-        address = allocate(section.name, len(data), max(section["sh_addralign"], 1), executable)
-        placed[index] = Section(section.name, address, data, executable, bool(flags & SHF_WRITE))
+        executable, writable = bool(flags & SHF_EXECINSTR), bool(flags & SHF_WRITE)
+        alignment = max(section["sh_addralign"], 1)
+        address = allocate(section.name, len(data), alignment, executable, writable)
+        placed[index] = Section(section.name, address, data, executable, writable)
 
     symbols: dict[str, int] = {}
     for symbol in symtab.iter_symbols():
@@ -108,14 +109,16 @@ def link(
         if kind in {"STT_NOTYPE", "STT_FUNC", "STT_OBJECT"} and not symbol.name.startswith("$"):
             symbols[symbol.name] = placed[index].address + symbol["st_value"]
 
-    _relocate(elf, symtab, placed, symbols, known, source)
+    lines = _line_table(elf, placed)
     end = symbols.pop(END_LABEL)
     text = [s for s in placed.values() if s.executable]
     start = min((s.address for s in text), default=end)
-    return LinkedCell(list(placed.values()), symbols, end, start, _line_table(elf, placed))
+    cell = LinkedCell(list(placed.values()), symbols, end, start, lines)
+    _relocate(elf, symtab, placed, symbols, known, source, cell)
+    return cell
 
 
-def _relocate(elf, symtab, placed, symbols, known, source) -> None:  # noqa: ANN001, PLR0913, PLR0917
+def _relocate(elf, symtab, placed, symbols, known, source, cell) -> None:  # noqa: ANN001, PLR0913, PLR0917
     for rela in elf.iter_sections():
         if rela["sh_type"] != "SHT_RELA" or rela["sh_info"] not in placed:
             continue
@@ -129,9 +132,8 @@ def _relocate(elf, symtab, placed, symbols, known, source) -> None:  # noqa: ANN
             elif symbol.name in known:
                 value = known[symbol.name]
             else:
-                line = find_line(source, symbol.name)
                 msg = f"undefined label '{symbol.name}'"
-                raise LinkError(msg, line)
+                raise LinkError(msg, find_line(source, symbol.name))
             kind = _RELOC_NAMES.get(entry["r_info_type"], str(entry["r_info_type"]))
             offset = entry["r_offset"]
             try:
@@ -139,7 +141,10 @@ def _relocate(elf, symtab, placed, symbols, known, source) -> None:  # noqa: ANN
                     target.data, offset, kind, value + entry["r_addend"], target.address + offset
                 )
             except arch.RelocationError as error:
-                raise LinkError(str(error), find_line(source, symbol.name)) from error
+                line = cell.line_at(target.address + offset) if target.executable else None
+                if line is None and symbol.name:
+                    line = find_line(source, symbol.name)
+                raise LinkError(str(error), line) from error
 
 
 def _line_table(elf: ELFFile, placed: dict[int, Section]) -> list[tuple[int, int]]:

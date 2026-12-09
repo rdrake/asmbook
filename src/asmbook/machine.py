@@ -15,9 +15,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 PAGE = 0x1000
-CHUNK = 0x10000  # memory is mapped on demand in chunks of this size
-TEXT_BASE, TEXT_SIZE = 0x400000, 16 << 20
-DATA_BASE, DATA_SIZE = 0x10000000, 16 << 20
+# Code and data share one area: each cell gets fresh pages for its code, then pages for its
+# data, so `adr` (+-1 MiB) reaches the cell's own data and recent cells' data.
+PROGRAM_BASE, PROGRAM_SIZE = 0x400000, 32 << 20
 STACK_TOP, STACK_SIZE = 0x80000000, 1 << 20
 BUDGET = 200_000  # instructions per emulator call, between time and interrupt checks
 MAX_OUTPUT = 1 << 20  # bytes a cell may write before it is stopped
@@ -35,22 +35,6 @@ class CellError(Exception):
         self.name = name
         self.message = message
         self.lines = lines or []
-
-
-@dataclass
-class Region:
-    """A memory region filled upwards and mapped on demand."""
-
-    base: int
-    size: int
-    writable: bool
-    executable: bool
-    cursor: int = 0
-    mapped: int = 0  # bytes mapped from base
-
-    def __post_init__(self) -> None:
-        """Start empty."""
-        self.cursor = self.base
 
 
 @dataclass
@@ -96,8 +80,9 @@ class Machine:
         """Start again: clean CPU, memory and labels."""
         self.cpu = self._new_emulator()
         self.symbols: dict[str, int] = {}
-        self.text = Region(TEXT_BASE, TEXT_SIZE, writable=False, executable=True)
-        self.data = Region(DATA_BASE, DATA_SIZE, writable=True, executable=False)
+        self.cursor = PROGRAM_BASE  # next free byte of the program area
+        self._pages: set[int] = set()  # mapped program pages
+        self._permissions: tuple[bool, bool] | None = None  # of the last allocation
         self._placed: list[_Placed] = []
         self._current = ""
         self.cpu.map(STACK_TOP - STACK_SIZE, STACK_SIZE, writable=True, executable=False)
@@ -160,7 +145,8 @@ class Machine:
         self.symbols.update(cell.symbols)
         self._placed.append(_Placed(label, cell, lines))
         self._current = label
-        self.text.cursor = _round_up(self.text.cursor, PAGE)  # next cell: fresh page
+        self.cursor = _round_up(self.cursor, PAGE)  # next cell: fresh pages
+        self._permissions = None
 
         if not run or not cell.has_code:
             before = self.registers()
@@ -171,23 +157,30 @@ class Machine:
         status = self._run(cell, output or (lambda _stream, _text: None))
         return RunResult(before, self.registers(), ran=True, warnings=warnings, exit_status=status)
 
-    def _allocate(self, _name: str, size: int, alignment: int, executable: bool) -> int:  # noqa: FBT001
-        region = self.text if executable else self.data
-        address = _round_up(region.cursor, alignment)
+    def _allocate(
+        self,
+        _name: str,
+        size: int,
+        alignment: int,
+        executable: bool,  # noqa: FBT001 - called positionally by the linker
+        writable: bool,  # noqa: FBT001
+    ) -> int:
+        """Place a section in the program area, mapping its pages on demand."""
+        permissions = (writable, executable)
+        cursor = self.cursor
+        if permissions != self._permissions:  # never share a page between permissions
+            cursor = _round_up(cursor, PAGE)
+            self._permissions = permissions
+        address = _round_up(cursor, alignment)
         end = address + size
-        if end > region.base + region.size:
-            kind = "code" if executable else "data"
-            msg = f"out of {kind} memory ({region.size >> 20} MiB): use %reset to start again"
+        if end > PROGRAM_BASE + PROGRAM_SIZE:
+            msg = f"out of program memory ({PROGRAM_SIZE >> 20} MiB): use %reset to start again"
             raise CellError("MemoryError", msg)
-        while region.base + region.mapped < end:
-            self.cpu.map(
-                region.base + region.mapped,
-                CHUNK,
-                writable=region.writable,
-                executable=region.executable,
-            )
-            region.mapped += CHUNK
-        region.cursor = end
+        for page in range(address // PAGE * PAGE, end, PAGE):
+            if page not in self._pages:
+                self.cpu.map(page, PAGE, writable=writable, executable=executable)
+                self._pages.add(page)
+        self.cursor = end
         return address
 
     def _run(self, cell: LinkedCell, output: Callable[[str, str], None]) -> int | None:

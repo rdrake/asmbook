@@ -62,7 +62,7 @@ def _place(source: str):  # noqa: ANN202
     assert assembly.obj, assembly.diagnostics
     cursor = {True: TEXT, False: DATA}
 
-    def allocate(_name: str, size: int, alignment: int, executable: bool) -> int:  # noqa: FBT001
+    def allocate(_name: str, size: int, alignment: int, executable: bool, _writable: bool) -> int:  # noqa: FBT001
         address = -(-cursor[executable] // alignment) * alignment
         cursor[executable] = address + size
         return address

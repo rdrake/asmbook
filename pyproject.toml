@@ -34,7 +34,7 @@ data = { data = "data" }
 
 [tool.ruff]
 line-length = 100
-extend-exclude = ["prototypes", "examples"]  # throwaway evaluation code; assembly notebooks
+extend-exclude = ["prototypes", "examples", "docs"]  # evaluation code; assembly notebooks; prose
 
 [tool.ruff.lint]
 select = ["ALL"]
