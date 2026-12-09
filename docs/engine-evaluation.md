@@ -466,23 +466,29 @@ reports all errors with line, column and caret.
 `adr`/`adrp`, `:lo12:` adds and loads, `movz`/`movk` and data words. Each is
 a few lines.
 
-### A bug in Ghidra's AArch64 spec, which icicle uses
+### icicle misreads one line of Ghidra's AArch64 spec
 
-- **The bug:** Ghidra's `AARCH64base.sinc` (still so on `master`) defines
-  64-bit `LDR Xt, <literal>` as `Rt_GPR64 = *:4 AddrLoc19;`, a 4-byte load.
-  icicle honours the `:4`, so `ldr x0, =-77` gives `0xffffffb3` and
-  `ldr x0, =0x123456789` gives `0x23456789`.
-- **Where it doesn't show:** pypcode's compiled spec loads 8 bytes, and
-  unicorn is correct.
+- **The line:** Ghidra's `AARCH64base.sinc` (the same on Ghidra `master`)
+  writes 64-bit `LDR Xt, <literal>` as `Rt_GPR64 = *:4 AddrLoc19;`.
+- **How the compilers differ:** pypcode compiles the line with Ghidra's own
+  SLEIGH compiler and gets an 8-byte load, which is correct. icicle's SLEIGH
+  compiler honours the `:4`, so `ldr x0, =-77` gives `0xffffffb3` and
+  `ldr x0, =0x123456789` gives `0x23456789`. So it's a disagreement between
+  the two compilers on an odd line, not proven to be a bug in Ghidra.
+- **Checked for others:** this is the only line in the spec that assigns a
+  narrower explicit-size load to a 64-bit register.
 - **Effect:** on the 13-snippet AArch64 differential test, icicle agrees
-  with unicorn on 11. With a one-character fix (`*:8`) it agrees on all 13,
+  with unicorn on 11. With the line changed to `*:8` it agrees on all 13,
   JIT on or off, on macOS and Linux arm64.
 - **How to apply the fix:** icicle compiles SLEIGH at start-up from
-  `$GHIDRA_SRC`, which is why a fresh CPU takes about 40 ms. So the kernel
-  copies icicle's `AARCH64` spec directory, applies the fix, and points
-  `GHIDRA_SRC` at the copy. The fix must assert that the original line is
-  still there, so an upstream change is noticed (`a64/patch_spec.py`).
-- **Upstream:** worth reporting to Ghidra; that needs the owner's OK.
+  `$GHIDRA_SRC`, which is why a fresh CPU takes about 40 ms. The kernel
+  copies icicle's `AARCH64` spec directory (2.6 MB) into a temporary
+  directory, applies the fix, and points `GHIDRA_SRC` at the copy. The fix
+  asserts that the original line is still there, so an upstream change is
+  noticed (`a64/patch_spec.py`).
+- **Upstream:** worth reporting to icicle, with the owner's OK.
+- **Permanent test:** the differential test against unicorn stays in the
+  suite, covering every literal-load form.
 
 ### Open design point: cells that only define subroutines
 
