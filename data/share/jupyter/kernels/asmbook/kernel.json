@@ -1,0 +1,7 @@
+{
+  "argv": ["python", "-m", "asmbook", "-f", "{connection_file}"],
+  "display_name": "AArch64 assembly",
+  "language": "armasm",
+  "interrupt_mode": "signal",
+  "metadata": {"debugger": false}
+}

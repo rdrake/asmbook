@@ -2,3 +2,7 @@
 __pycache__/
 *.o
 *.elf
+dist/
+.ruff_cache/
+.pytest_cache/
+.ipynb_checkpoints/

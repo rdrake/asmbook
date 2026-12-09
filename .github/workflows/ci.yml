@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # x86-64 Linux: GNU cross assembler; clang is also preinstalled on the runner
+          - os: ubuntu-24.04
+            packages: binutils-aarch64-linux-gnu
+          # aarch64 Linux, like the Pi: the native GNU `as`
+          - os: ubuntu-24.04-arm
+            packages: binutils
+          # Apple silicon: the preinstalled clang
+          - os: macos-15
+            packages: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install an AArch64 assembler
+        if: matrix.packages != ''
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ${{ matrix.packages }}
+      - run: uv sync --locked
+      - run: uv run ruff format --check .
+      - run: uv run ruff check .
+      - run: uv run ty check
+      - run: uv run pytest -v
+
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv build
+      - name: The wheel ships the kernelspec
+        run: |
+          unzip -l dist/*.whl | grep -q 'asmbook-.*\.data/data/share/jupyter/kernels/asmbook/kernel.json'
+      - name: Install an AArch64 assembler
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binutils-aarch64-linux-gnu
+      - name: The installed wheel's kernel runs a cell
+        run: |
+          uv venv /tmp/wheel-test
+          uv pip install --python /tmp/wheel-test dist/*.whl
+          /tmp/wheel-test/bin/python scripts/smoke_installed.py
