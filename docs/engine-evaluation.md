@@ -315,3 +315,53 @@ JIT=0 uv run python ebench.py
 # Windows (bonus): with Windows Python and the wheels installed
 python wintest.py
 ```
+
+## Lighter weight, and pluggable engines (proposal, 2026-12-09)
+
+The owner prefers lighter-weight options, or pluggable engines so that any
+acceptable combination can be tried or offered.
+
+**Dropping the linker makes the assembler pluggable.** A32 objects from these
+programs need only five relocation types:
+
+- `R_ARM_ABS32`: literal pools and `.word label`;
+- `R_ARM_CALL`: `bl`;
+- `R_ARM_JUMP24`: `b` and `b<cond>`;
+- `R_ARM_MOVW_ABS_NC` and `R_ARM_MOVT_ABS`: `movw` and `movt`.
+
+This was checked with Apple clang on a test file that uses all five. Applying
+them in Python is about 100 lines. With that, any assembler that writes an
+ARM ELF `.o` can plug in, and no `ld` is needed:
+
+| Assembler back end | Where it comes from | Size |
+|---|---|---|
+| GNU `as` | apt `binutils-arm-linux-gnueabihf` (the Pi image) | 7 MB |
+| `clang` | Preinstalled on macOS (Xcode command line tools); distro clang on Linux | 0 on macOS |
+| `llvm-mc` | apt or Homebrew LLVM | large |
+| `zig clang` | the `ziglang` wheel, the only one `uv` can install | 394 MB |
+
+**Emulator back ends:**
+
+| Emulator | License | Size | Speed |
+|---|---|---|---|
+| armulator | MIT, pure Python | 4 MB; about 26 MB RSS with Python | about 80k insn/s |
+| icicle | Apache-2.0 / BSL-1.0 | 18 MB | 37 M insn/s, JIT off |
+| unicorn | GPL-2.0 | 51 MB | fastest |
+
+unicorn should be an opt-in extra, or better a separate adapter package, so
+the base package never depends on GPL code.
+
+**Disassembler back ends:**
+
+- capstone (11 MB);
+- `objdump` from the same binutils package, run as a subprocess (no extra
+  size on the Pi);
+- none: hide the disassembly view.
+
+**Lightest stack:**
+
+- **On the Pi:** GNU `as` (7 MB, in the OS image), our own linker,
+  armulator (4 MB) and `objdump`. That is about 11 MB with nothing compiled.
+- **On a Mac:** the same, with the preinstalled `clang`.
+- **Trade-off:** armulator's speed limits endless-loop runs to about 400k
+  instructions in 5 s. That's plenty for Lab 10-sized exercises.
