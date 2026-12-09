@@ -9,6 +9,16 @@ import pytest
 from asmbook.assemblers import CANDIDATES, AssemblerError, find_assembler
 from asmbook.machine import CellError, Machine
 
+LITERALS = """\
+ldr x0, =-77
+ldr x1, =0x123456789
+ldr w2, =0xfedcba98
+ldrsw x3, lit
+b 1f
+.balign 4
+lit: .word -2
+1:
+"""
 NAMES = sorted({kind.name for kind, command in CANDIDATES if shutil.which(command[0])})
 
 
@@ -39,7 +49,7 @@ def test_brief_program(machine: Machine) -> None:
 
 
 def test_literal_loads_are_64_bit(machine: Machine) -> None:
-    machine.execute("ldr x0, =-77\nldr x1, =0x123456789\nldr w2, =0xfedcba98\nldrsw x3, lit\nb 1f\n.balign 4\nlit: .word -2\n1:\n")
+    machine.execute(LITERALS)
     regs = machine.registers()
     assert regs["x0"] == (-77) % (1 << 64)
     assert regs["x1"] == 0x123456789

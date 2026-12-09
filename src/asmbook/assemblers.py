@@ -124,7 +124,15 @@ class Clang(Assembler):
     )
 
     def _argv(self, source: Path, output: Path) -> list[str]:
-        return [*self.command, "--target=aarch64-linux-gnu", "-c", "-g", str(source), "-o", str(output)]
+        return [
+            *self.command,
+            "--target=aarch64-linux-gnu",
+            "-c",
+            "-g",
+            str(source),
+            "-o",
+            str(output),
+        ]
 
 
 class LlvmMc(Clang):

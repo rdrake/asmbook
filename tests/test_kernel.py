@@ -51,7 +51,9 @@ def test_changed_registers_are_marked(fresh: Kernel) -> None:
 
 def test_state_labels_and_subroutines_persist(fresh: Kernel) -> None:
     assert fresh.run("%%define\n.data\ntbl: .quad 5, 6, 7\n.text\ntwice: add x0, x0, x0\nret").ok
-    reply = fresh.run("mov x0, #21\nbl twice\nldr x1, =tbl\nldr x2, [x1, #16]\n%assert x0 == 42\n%assert x2 == 7")
+    reply = fresh.run(
+        "mov x0, #21\nbl twice\nldr x1, =tbl\nldr x2, [x1, #16]\n%assert x0 == 42\n%assert x2 == 7"
+    )
     assert reply.ok, reply.message
 
 
@@ -75,7 +77,7 @@ def test_reset_gives_a_clean_machine(fresh: Kernel) -> None:
 
 def test_write_and_exit_system_calls(fresh: Kernel) -> None:
     reply = fresh.run(
-        ".data\nm: .ascii \"hello\\n\"\ne: .ascii \"oops\\n\"\n.text\n"
+        '.data\nm: .ascii "hello\\n"\ne: .ascii "oops\\n"\n.text\n'
         "mov x0, #1\nldr x1, =m\nmov x2, #6\nmov x8, #64\nsvc #0\n"
         "mov x0, #2\nldr x1, =e\nmov x2, #5\nsvc #0\n"
         "mov x0, #0\nmov x8, #93\nsvc #0\nmov x9, #1\n%assert x9 == 0"
@@ -121,7 +123,7 @@ def test_endless_loop_hits_the_time_limit(fresh: Kernel) -> None:
 
 def test_output_before_a_failure_is_kept(fresh: Kernel) -> None:
     reply = fresh.run(
-        ".data\nm: .ascii \"before\\n\"\n.text\n"
+        '.data\nm: .ascii "before\\n"\n.text\n'
         "mov x0, #1\nldr x1, =m\nmov x2, #7\nmov x8, #64\nsvc #0\nmov x8, #99\nsvc #0\n"
     )
     assert reply.stdout == "before\n"
@@ -130,7 +132,7 @@ def test_output_before_a_failure_is_kept(fresh: Kernel) -> None:
 
 def test_svc_loop_still_times_out(fresh: Kernel) -> None:
     reply = fresh.run(
-        "%timeout 1\n.data\nm: .ascii \"x\"\n.text\n"
+        '%timeout 1\n.data\nm: .ascii "x"\n.text\n'
         "l: mov x0, #1\nldr x1, =m\nmov x2, #0\nmov x8, #64\nsvc #0\nb l\n"
     )
     assert reply.content["ename"] == "TimeLimit"

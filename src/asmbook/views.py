@@ -129,7 +129,7 @@ def registers(machine: Machine, args: list[str], changed: set[str]) -> View:
 
 
 def flags(machine: Machine, changed: set[str]) -> View:
-    """`%flags`: N, Z, C and V."""
+    """Show the flags N, Z, C and V (`%flags`)."""
     values = machine.registers()
     return _table([[(f"{f.upper()}={values[f]}", f in changed) for f in arch.FLAGS]], 4)
 
@@ -174,7 +174,9 @@ def memory(machine: Machine, args: list[str]) -> View:
         rows.append((label, values))
     body = "".join(
         f'<tr><td style="font-family:monospace;color:#666;padding-right:1em">{a}</td>'
-        + "".join(f'<td style="font-family:monospace;padding-right:1em">{html.escape(v)}</td>' for v in vs)
+        + "".join(
+            f'<td style="font-family:monospace;padding-right:1em">{html.escape(v)}</td>' for v in vs
+        )
         + "</tr>"
         for a, vs in rows
     )

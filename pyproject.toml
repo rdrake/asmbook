@@ -34,13 +34,16 @@ data = { data = "data" }
 
 [tool.ruff]
 line-length = 100
+extend-exclude = ["prototypes", "examples"]  # throwaway evaluation code; assembly notebooks
 
 [tool.ruff.lint]
 select = ["ALL"]
 ignore = [
     "COM812",  # trailing commas: conflicts with the formatter
+    "CPY001",  # the LICENSE file covers every source file
     "D203",    # incompatible with D211 (no blank line before class docstring)
     "D213",    # incompatible with D212 (summary on the first line)
+    "EM101",   # domain errors take a name and a message; no traceback duplication
     "PLR2004", # magic values: encodings and addresses are clearer inline
     "S603",    # subprocess without shell: we run fixed assembler commands
 ]
@@ -55,3 +58,6 @@ ignore = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ty.src]
+exclude = ["prototypes", "examples"]  # notebooks hold assembly, not Python

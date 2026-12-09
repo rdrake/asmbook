@@ -63,7 +63,7 @@ def _signed(value: int, bits: int = 64) -> int:
     return value - (1 << bits) if value >> (bits - 1) else value
 
 
-def evaluate(machine: Machine, expression: str) -> tuple[bool, dict[str, int]]:
+def evaluate(machine: Machine, expression: str) -> tuple[bool, dict[str, int]]:  # noqa: C901
     """Evaluate `expression`; return (truth, the names it read and their values)."""
     try:
         tree = ast.parse(expression, mode="eval")
@@ -87,7 +87,7 @@ def evaluate(machine: Machine, expression: str) -> tuple[bool, dict[str, int]]:
         used[identifier] = value
         return value
 
-    def walk(node: ast.AST) -> int:  # noqa: PLR0911 - one branch per node kind
+    def walk(node: ast.AST) -> int:  # noqa: C901, PLR0911, PLR0912 - one branch per node kind
         match node:
             case ast.Expression(body=body):
                 return walk(body)

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from asmbook import arch
 from asmbook.assemblers import Assembler, find_assembler
-from asmbook.emulators import Emulator, Icicle, StopKind
+from asmbook.emulators import Emulator, Icicle, MemoryAccessError, StopKind
 from asmbook.linker import END_LABEL, LinkedCell, LinkError, link
 
 if TYPE_CHECKING:
@@ -114,7 +114,7 @@ class Machine:
         """Read memory, raising CellError if any of it is unmapped."""
         try:
             return self.cpu.read(address, size)
-        except Exception as error:
+        except MemoryAccessError as error:
             msg = f"cannot read {size} bytes at {address:#x}: memory not mapped"
             raise CellError("MemoryError", msg) from error
 
@@ -145,11 +145,15 @@ class Machine:
             for d in assembly.diagnostics:
                 details.extend(_quote(d.line, lines, f"{d.severity}: {d.message}").splitlines())
             count = len(assembly.errors)
-            raise CellError("AssemblyError", f"{count} assembler error{'s' * (count != 1)}", details)
+            raise CellError(
+                "AssemblyError", f"{count} assembler error{'s' * (count != 1)}", details
+            )
         try:
             cell = link(assembly.obj, source, self._allocate, self.symbols)
         except LinkError as error:
-            raise CellError("LinkError", str(error), _quote(error.line, lines, str(error)).splitlines()) from error
+            raise CellError(
+                "LinkError", str(error), _quote(error.line, lines, str(error)).splitlines()
+            ) from error
         for section in cell.sections:
             if section.data:
                 self.cpu.write(section.address, bytes(section.data))
@@ -233,7 +237,7 @@ class Machine:
                 raise self._error_at("OutputLimit", msg, pc)
             try:
                 data = cpu.read(address, size)
-            except Exception:
+            except MemoryAccessError:
                 msg = f"write from unmapped memory {address:#x}"
                 raise self._error_at("SystemCallError", msg, pc) from None
             output("stdout" if fd == 1 else "stderr", data.decode("utf-8", errors="replace"))

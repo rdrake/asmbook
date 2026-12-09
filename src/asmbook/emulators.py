@@ -20,6 +20,10 @@ import icicle
 from asmbook import arch
 
 
+class MemoryAccessError(Exception):
+    """Memory the host tried to read or write is not mapped."""
+
+
 class StopKind(Enum):
     """Why a run stopped."""
 
@@ -49,7 +53,7 @@ class Emulator(Protocol):
         """Change the permissions of mapped memory."""
 
     def read(self, address: int, size: int) -> bytes:
-        """Read memory (raises on unmapped memory)."""
+        """Read memory (raises MemoryAccessError on unmapped memory)."""
 
     def write(self, address: int, data: bytes) -> None:
         """Write memory, ignoring permissions."""
@@ -143,7 +147,11 @@ class Icicle:
 
     def read(self, address: int, size: int) -> bytes:
         """Read memory."""
-        return bytes(self._cpu.mem_read(address, size))
+        try:
+            return bytes(self._cpu.mem_read(address, size))
+        except icicle.MemoryException as error:
+            msg = f"cannot read {size} bytes at {address:#x}"
+            raise MemoryAccessError(msg) from error
 
     def write(self, address: int, data: bytes) -> None:
         """Write memory."""

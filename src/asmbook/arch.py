@@ -66,7 +66,7 @@ _BRANCHES = {
 _LDST_SHIFT = {"8": 0, "16": 1, "32": 2, "64": 3, "128": 4}
 
 
-def apply_relocation(data: bytearray, offset: int, kind: str, target: int, place: int) -> None:
+def apply_relocation(data: bytearray, offset: int, kind: str, target: int, place: int) -> None:  # noqa: C901, PLR0912 - one branch per relocation kind
     """Patch `data` at `offset` for relocation `kind` (without the R_AARCH64_ prefix).
 
     `target` is S + A (symbol plus addend); `place` is P (the patched address).
@@ -103,7 +103,7 @@ def apply_relocation(data: bytearray, offset: int, kind: str, target: int, place
     elif kind == "ADD_ABS_LO12_NC":
         word = _insert(word, target, 10, 12)
     elif kind.startswith("LDST") and kind.endswith("_ABS_LO12_NC"):
-        shift = _LDST_SHIFT[kind[4:].split("_")[0]]
+        shift = _LDST_SHIFT[kind[4:].split("_", maxsplit=1)[0]]
         word = _insert(word, (target & 0xFFF) >> shift, 10, 12)
     elif kind.startswith("MOVW_UABS_G"):
         word = _insert(word, target >> (16 * int(kind[11])), 5, 16)

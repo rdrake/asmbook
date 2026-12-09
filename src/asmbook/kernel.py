@@ -8,7 +8,7 @@ from ipykernel.kernelbase import Kernel
 
 from asmbook import __version__, checks, views
 from asmbook.assemblers import AssemblerError
-from asmbook.cells import Cell, Magic, MagicError, parse
+from asmbook.cells import Magic, MagicError, parse
 from asmbook.machine import CellError, Machine, RunResult
 
 
@@ -31,7 +31,7 @@ class AsmbookKernel(Kernel):
         super().__init__(**kwargs)
         self.machine: Machine | None = None
 
-    def do_execute(  # noqa: PLR0913 - the signature is ipykernel's
+    async def do_execute(
         self,
         code: str,
         silent: bool,  # noqa: FBT001
@@ -46,7 +46,7 @@ class AsmbookKernel(Kernel):
             self._run_cell(code)
         except (CellError, MagicError, AssemblerError, views.ViewError, checks.CheckError) as error:
             return self._fail(error)
-        except Exception as error:  # noqa: BLE001 - a bug must fail the cell, not hang the client
+        except Exception as error:
             self.log.exception("asmbook internal error")
             return self._fail(CellError("InternalError", f"asmbook bug: {error!r}"))
         return {
@@ -90,7 +90,7 @@ class AsmbookKernel(Kernel):
                 seconds = float(magic.args[0]) if len(magic.args) == 1 else 0.0
             except ValueError:
                 seconds = 0.0
-            if not 0 < seconds <= 600:  # noqa: PLR2004
+            if not 0 < seconds <= 600:
                 msg = f"line {magic.line}: usage: %timeout <seconds, up to 600>"
                 raise MagicError(msg)
             machine.timeout = seconds
@@ -112,7 +112,9 @@ class AsmbookKernel(Kernel):
             if not ok:
                 shown = ", ".join(f"{k} = {v} ({v:#x})" for k, v in used.items())
                 raise CellError(
-                    "AssertionError", f"%assert {magic.text} failed", [f"    {shown}"] if shown else []
+                    "AssertionError",
+                    f"%assert {magic.text} failed",
+                    [f"    {shown}"] if shown else [],
                 )
 
     # --- output --------------------------------------------------------------------------

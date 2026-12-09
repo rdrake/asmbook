@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from elftools.elf.elffile import ELFFile
 from elftools.elf.enums import ENUM_RELOC_TYPE_AARCH64
+from elftools.elf.sections import SymbolTableSection
 
 from asmbook import arch
 
@@ -70,8 +71,6 @@ class LinkedCell:
         return self.end > self.start
 
 
-
-
 def link(
     obj: bytes,
     source: str,
@@ -86,6 +85,9 @@ def link(
     """
     elf = ELFFile(io.BytesIO(obj))
     symtab = elf.get_section_by_name(".symtab")
+    if not isinstance(symtab, SymbolTableSection):
+        msg = "the assembler wrote an object without a symbol table"
+        raise LinkError(msg)
     placed: dict[int, Section] = {}
     for index, section in enumerate(elf.iter_sections()):
         flags = section["sh_flags"]
@@ -113,7 +115,7 @@ def link(
     return LinkedCell(list(placed.values()), symbols, end, start, _line_table(elf, placed))
 
 
-def _relocate(elf, symtab, placed, symbols, known, source) -> None:  # noqa: ANN001
+def _relocate(elf, symtab, placed, symbols, known, source) -> None:  # noqa: ANN001, PLR0913, PLR0917
     for rela in elf.iter_sections():
         if rela["sh_type"] != "SHT_RELA" or rela["sh_info"] not in placed:
             continue
@@ -149,10 +151,12 @@ def _line_table(elf: ELFFile, placed: dict[int, Section]) -> list[tuple[int, int
         return []
     base = text[0].address
     dwarf = elf.get_dwarf_info()
+    programs = [dwarf.line_program_for_CU(unit) for unit in dwarf.iter_CUs()]
     rows = {
         (base + entry.state.address, entry.state.line)
-        for unit in dwarf.iter_CUs()
-        for entry in dwarf.line_program_for_CU(unit).get_entries()
+        for program in programs
+        if program is not None
+        for entry in program.get_entries()
         if entry.state is not None and not entry.state.end_sequence
     }
     return sorted(rows)
