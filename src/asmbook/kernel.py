@@ -31,6 +31,17 @@ class AsmbookKernel(Kernel):
         super().__init__(**kwargs)
         self.machine: Machine | None = None
 
+    @property
+    def kernel_info(self) -> dict[str, Any]:
+        """Return ipykernel's kernel info without "debugger".
+
+        ipykernel lists the debugger whenever debugpy can be imported, but a
+        wrapper kernel has no debug handler, so JupyterLab's debugger would fail.
+        """
+        info = super().kernel_info
+        info["supported_features"] = [f for f in info["supported_features"] if f != "debugger"]
+        return info
+
     async def do_execute(
         self,
         code: str,

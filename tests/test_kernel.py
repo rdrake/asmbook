@@ -25,6 +25,12 @@ done:
 """
 
 
+def test_no_debugger_is_advertised(kernel: Kernel) -> None:
+    msg_id = kernel.client.kernel_info()
+    features = kernel.reply_to(msg_id)["content"].get("supported_features", [])
+    assert "debugger" not in features
+
+
 def test_language_info(kernel: Kernel) -> None:
     msg_id = kernel.client.kernel_info()
     info = kernel.reply_to(msg_id)["content"]["language_info"]
