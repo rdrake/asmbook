@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from asmbook import arch, traps
+from asmbook import arch, stores, traps
 from asmbook.assemblers import Assembler, find_assembler
-from asmbook.emulators import Emulator, Icicle, MemoryAccessError, StopKind
+from asmbook.emulators import Emulator, Icicle, MemoryAccessError, Stop, StopKind
 from asmbook.linker import END_LABEL, LinkedCell, LinkError, link
+from asmbook.trace import STATE, Trace, Write
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -87,6 +89,7 @@ class Machine:
         self._placed: list[_Placed] = []
         self._current = ""
         self._checker = traps.Checker()
+        self._written = 0  # bytes the running cell has written to stdout and stderr
         self._breakpoints: set[int] = set()
         self.cpu.map(STACK_TOP - STACK_SIZE, STACK_SIZE, writable=True, executable=False)
         self.cpu.set("sp", STACK_TOP)
@@ -115,11 +118,13 @@ class Machine:
         label: str = "this cell",
         run: bool = True,
         output: Callable[[str, str], None] | None = None,
+        trace: Trace | None = None,
     ) -> RunResult:
         """Assemble, link and (if `run`) run one cell.
 
         `output(stream, text)` receives what the program writes, as it writes it.
-        Raises CellError when the cell fails.
+        With `trace`, each instruction is recorded there, up to its limit; it keeps
+        what was recorded when the cell fails. Raises CellError when the cell fails.
         """
         lines = source.splitlines()
         assembly = self.assembler.assemble(f"{source}\n.text\n{END_LABEL}:\n")
@@ -159,7 +164,7 @@ class Machine:
         self.cpu.set("pc", cell.start)
         self.cpu.set(arch.LINK_REGISTER, cell.end)  # a top-level `ret` ends the cell
         before = self.registers()
-        status = self._run(cell, output or (lambda _stream, _text: None))
+        status = self._run(cell, output or (lambda _stream, _text: None), trace)
         return RunResult(before, self.registers(), ran=True, warnings=warnings, exit_status=status)
 
     def _allocate(
@@ -188,39 +193,79 @@ class Machine:
         self.cursor = end
         return address
 
-    def _run(self, cell: LinkedCell, output: Callable[[str, str], None]) -> int | None:
+    def _run(
+        self, cell: LinkedCell, output: Callable[[str, str], None], trace: Trace | None
+    ) -> int | None:
         cpu = self.cpu
         deadline = time.monotonic() + self.timeout
-        written = 0
+        self._written = 0
         self._sync_breakpoints()
         self._checker.frames = []
         self._checker.cell_end = cell.end
+        first = cpu.icount
         resume = False
         try:
             while True:
-                stop = cpu.run(cell.end, BUDGET, resume=resume)
-                resume = False
-                if stop.kind is StopKind.END:
-                    return None
-                if stop.kind is StopKind.BREAKPOINT:
-                    self._checkpoint(stop.pc)
-                    resume = True
-                if stop.kind is StopKind.FAULT:
-                    where = f" {stop.address:#x}" if stop.address is not None else ""
-                    raise self._error_at("Fault", f"{stop.detail}{where}", stop.pc)
-                if stop.kind is StopKind.SYSCALL:
-                    status, count = self._syscall(stop.pc, output)
-                    written += count
-                    if written > MAX_OUTPUT:
-                        msg = f"more than {MAX_OUTPUT >> 20} MiB of output"
-                        raise self._error_at("OutputLimit", msg, stop.pc)
-                    if status is not None:
-                        return status
-                    cpu.set("pc", stop.pc + 4)
+                if trace is not None and not trace.full:
+                    finished, status = self._traced_step(cell, output, trace)
+                else:
+                    stop = cpu.run(cell.end, BUDGET, resume=resume)
+                    resume = stop.kind is StopKind.BREAKPOINT
+                    if resume:
+                        self._checkpoint(stop.pc)
+                    finished, status = self._handle(stop, output)
+                if finished:
+                    return status
                 if time.monotonic() > deadline:
                     raise self._time_limit(cpu.get("pc"))
         except KeyboardInterrupt:
             raise self._error_at("Interrupted", "interrupted", cpu.get("pc")) from None
+        finally:
+            if trace is not None:
+                trace.executed = cpu.icount - first
+
+    def _traced_step(
+        self, cell: LinkedCell, output: Callable[[str, str], None], trace: Trace
+    ) -> tuple[bool, int | None]:
+        """Run one instruction and record what it did."""
+        cpu = self.cpu
+        pc = cpu.get("pc")
+        if pc == cell.end:  # e.g. after a system call, which moves pc itself
+            return True, None
+        if pc in self._breakpoints:
+            self._checkpoint(pc)
+        before = cpu.get_all(STATE)
+        word = int.from_bytes(self.read(pc, 4), "little")
+        target = stores.write(word, dict(zip(STATE, before, strict=True)).__getitem__)
+        old = None
+        if target is not None:
+            with contextlib.suppress(MemoryAccessError):  # it will fault: no row
+                old = cpu.read(*target)
+        stop = cpu.step(cell.end)
+        result = self._handle(stop, output)
+        write = None
+        if target is not None and old is not None:
+            write = Write(target[0], old, cpu.read(*target))
+        trace.record(pc, before, cpu.get_all(STATE), write)
+        return result
+
+    def _handle(self, stop: Stop, output: Callable[[str, str], None]) -> tuple[bool, int | None]:
+        """Act on why the CPU stopped: (whether the cell is finished, its exit status)."""
+        if stop.kind is StopKind.END:
+            return True, None
+        if stop.kind is StopKind.FAULT:
+            where = f" {stop.address:#x}" if stop.address is not None else ""
+            raise self._error_at("Fault", f"{stop.detail}{where}", stop.pc)
+        if stop.kind is StopKind.SYSCALL:
+            status, count = self._syscall(stop.pc, output)
+            self._written += count
+            if self._written > MAX_OUTPUT:
+                msg = f"more than {MAX_OUTPUT >> 20} MiB of output"
+                raise self._error_at("OutputLimit", msg, stop.pc)
+            if status is not None:
+                return True, status
+            self.cpu.set("pc", stop.pc + 4)
+        return False, None
 
     def _time_limit(self, pc: int) -> CellError:
         msg = f"still running after {self.timeout:g} s (endless loop?)"
@@ -288,6 +333,14 @@ class Machine:
             if line is not None and 0 < line <= len(placed.source):
                 return placed.label, line, placed.source[line - 1]
         return None
+
+    def locate(self, pc: int) -> tuple[str, str]:
+        """Return (line, source) for an instruction: "4", or "cell [2]:7" in another cell."""
+        found = self.where(pc)
+        if found is None:
+            return f"{pc:#x}", "?"
+        label, line, text = found
+        return (str(line) if label == self._current else f"{label}:{line}"), text.strip()
 
     def _describe(self, address: int) -> str:
         """Name a place for a message: a label, a line, or an address."""

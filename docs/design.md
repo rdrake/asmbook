@@ -117,6 +117,30 @@ than where a wrong value shows up later. They live in `traps.py`.
   - Frames start empty in each cell, so a cell's own top-level code is not
     held to the callee-saved rule.
 
+
+## Tracing (`%%trace`)
+
+`%%trace [rows] [auto|dec|signed|hex]` on a cell's first line records what
+each instruction did (`trace.py`, shown by `views.trace`).
+
+- **How:** the machine steps one instruction at a time. Before each step it
+  reads x0–x30, `sp` and the flags, and decodes the instruction to see
+  whether, where and how much it stores (`stores.py`: every addressing mode
+  of `str`/`stp`/`stur`, store-release, store-exclusive and atomics; not
+  `st1`–`st4`). After the step it reads them again. A row keeps what changed,
+  and the bytes at the store's address before and after.
+- **Rows:** the first 100 by default, up to 10,000. After that the cell runs
+  at full speed to the end and the view says how many more instructions ran.
+- **Checks:** they still run, on the instruction about to be stepped.
+- **Failures:** the rows so far are shown above the error, so the steps that
+  led to a fault or a failed check are visible.
+- **Values:** `auto` (the default) shows values under 0x10000 in decimal and
+  bigger ones (addresses) in hex. Memory is shown in 8-byte units, or the
+  store's size if smaller.
+- **Testing the decoder:** for each store form, the test compares the
+  decoded address and size with the bytes that really changed. That is how
+  the `STLRB`/`STLRH` spec bug below was found.
+
 ## Errors fail the cell
 
 Every failure is an `error` reply, so Run All, nbconvert and nbclient stop.
@@ -160,9 +184,15 @@ status is printed). Anything else is the error above.
 
 ## The icicle spec fix
 
-icicle compiles Ghidra's AArch64 SLEIGH spec when a CPU starts, and its
-compiler reads one line differently from Ghidra's, so 64-bit
-`LDR Xt, <literal>` loaded only 4 bytes. asmbook builds a copy of the spec
-with that line made explicit (`*:8`). There is one copy per user and icicle
-version, in the temporary directory, and it's reused only if it is still the
-user's private directory. The build checks that the original line is there.
+icicle compiles Ghidra's AArch64 SLEIGH spec when a CPU starts. asmbook
+builds a copy of the spec with three lines fixed (`_SPEC_FIXES` in
+`emulators.py`; details in [engine-evaluation.md](engine-evaluation.md)):
+
+- icicle's compiler reads one line differently from Ghidra's, so 64-bit
+  `LDR Xt, <literal>` loaded only 4 bytes; the copy makes it `*:8`.
+- `STLRB` and `STLRH` stored all 4 bytes of the register; the copy stores
+  1 and 2.
+
+There is one copy per user, icicle version and fix list, in the temporary
+directory, and it's reused only if it is still the user's private
+directory. The build checks that each original line is there.

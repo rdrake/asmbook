@@ -495,6 +495,23 @@ a few lines.
 - **Permanent test:** the differential test against unicorn stays in the
   suite, covering every literal-load form.
 
+### STLRB and STLRH store 4 bytes (found by `%%trace`)
+
+- **The lines:** icicle's copy of `AARCH64base.sinc` writes `stlrb` and
+  `stlrh` as `*addrReg = Rt_GPR32;`, a 4-byte store, so they overwrite the 3
+  or 2 bytes after the byte or half-word. Every other byte and half-word
+  store in the spec truncates (`tmp:1`, `aa_Wt:2`). unicorn writes 1 and 2
+  bytes, as the architecture says.
+- **Whose bug:** both SLEIGH compilers size the store from the 32-bit
+  register, so unlike the LDR line this looks like a bug in the spec itself.
+  Not yet checked against Ghidra `master`.
+- **Found by:** `%%trace`'s memory column. Its test compares the decoded
+  address and size of each store against the bytes that really changed.
+- **Fix:** the same patching as the LDR line, writing `Rt_GPR32:1` and
+  `Rt_GPR32:2`. The cached copy of the spec is named after a hash of the
+  fix list, so a new fix never reuses an old build.
+- **Upstream:** worth reporting, with the owner's OK.
+
 ### Open design point: cells that only define subroutines
 
 A cell runs from its first instruction, with `lr` set to the cell's end, so
