@@ -56,6 +56,8 @@ ignore = [
     "INP001",  # tests are not a package
 ]
 
+"scripts/**" = ["INP001"]  # standalone scripts, not a package
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
