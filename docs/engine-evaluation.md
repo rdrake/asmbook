@@ -365,3 +365,59 @@ the base package never depends on GPL code.
 - **On a Mac:** the same, with the preinstalled `clang`.
 - **Trade-off:** armulator's speed limits endless-loop runs to about 400k
   instructions in 5 s. That's plenty for Lab 10-sized exercises.
+
+## What the assembler can tell us (insight views)
+
+**Today:** the predecessor assembles in-process with keystone 0.9.2, a 2016
+fork of LLVM's assembler (GPL-2.0, last released 2020). That comes from the
+brief's black-box facts.
+
+**Available from the candidates** (all checked on the test program):
+
+- **GNU `as -aln=FILE`:** a listing per source line, giving line number,
+  address and bytes. The literal-pool `ldr r1, =nums` shows as `10109FE5`
+  (`ldr r1, [pc, #16]`).
+- **LLVM's `-show-encoding -show-inst`:**
+  - **Encoding:** the bytes of each instruction, with unresolved fields
+    marked (`[A,A,A,0xeb]`).
+  - **Fixups:** each one with its kind (`fixup_arm_uncondbl`,
+    `fixup_arm_ldst_pcrel_12`).
+  - **Internal instruction:** LLVM's instruction (an MCInst), with its
+    opcode name and operands: `ldr r1, =nums` becomes `LDRi12 R1, .Ltmp0`
+    plus a pool entry, and `mov r0, #10` becomes `MOVi R0, 10, cond=14`.
+  - **How to get it:** `llvm-mc` gives it directly. `clang -cc1as` (Apple
+    clang included) and `zig clang -cc1as` give the same, but `-cc1as` is an
+    internal interface.
+- **Any assembler with `-g`:** a DWARF line table mapping each address to a
+  cell line. That's the portable way to map source lines to bytes, and it
+  needs no listing parser.
+- **capstone in detail mode:** for each instruction, its condition, whether
+  it sets flags, the registers it reads and writes, and typed operands.
+
+**Proposed interface:** one result type from any assembler back end.
+
+```python
+asm = assembler.assemble(cell)   # any back end
+asm.diagnostics   # [Diagnostic(line, column, severity, message, source_line)]
+asm.lines         # [Line(number, text, section, address, bytes, insn)]
+asm.symbols       # {name: (section, address, defined_on_line)}
+asm.relocations   # [Reloc(kind, symbol, address, line)]  # e.g. CALL to helper, line 8
+line.insn         # mnemonic, operands, cond, sets_flags, reads, writes
+```
+
+- **Where each part comes from:**
+  - the object file: symbols and relocations;
+  - its `-g` line table: lines to addresses;
+  - capstone: the `insn` details.
+  - Every back end gives the same view this way. LLVM extras (MCInst names,
+    fixup kinds) can be added when that back end is in use.
+- **Student-facing views** this enables:
+  - a listing (line, address, bytes, source);
+  - "where did `ldr r0, =x` put its constant";
+  - which registers and flags each line reads and writes, which also feeds
+    the trace.
+- **Something we'd build, small:** an encoding explainer for the main A32
+  formats (data processing, load/store, branch). It would show the bit
+  fields and the rotated 8-bit immediate, which explains *why*
+  `mov r0, #0x12345` won't encode. Neither LLVM nor capstone exposes named
+  fields, so it would be our own table of a few encoding classes.
