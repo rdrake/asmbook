@@ -41,6 +41,23 @@ _COMPARE: dict[type, Callable[[int, int], bool]] = {
 }
 
 
+MAX_BITS = 256  # bounds every value, so an expression cannot exhaust time or memory
+
+
+def _binary(op: ast.operator, left: int, right: int) -> int:
+    if isinstance(op, (ast.LShift, ast.RShift)) and not 0 <= right <= MAX_BITS:
+        msg = f"shift amount {right} is out of range (0 to {MAX_BITS})"
+        raise CheckError(msg)
+    if isinstance(op, (ast.FloorDiv, ast.Mod)) and right == 0:
+        msg = "division by zero"
+        raise CheckError(msg)
+    result = _BINARY[type(op)](left, right)
+    if result.bit_length() > MAX_BITS:
+        msg = f"value too large (more than {MAX_BITS} bits)"
+        raise CheckError(msg)
+    return result
+
+
 def _signed(value: int, bits: int = 64) -> int:
     value &= (1 << bits) - 1
     return value - (1 << bits) if value >> (bits - 1) else value
@@ -85,7 +102,7 @@ def evaluate(machine: Machine, expression: str) -> tuple[bool, dict[str, int]]:
             case ast.UnaryOp(op=ast.Not(), operand=operand):
                 return int(not walk(operand))
             case ast.BinOp(left=left, op=op, right=right) if type(op) in _BINARY:
-                return _BINARY[type(op)](walk(left), walk(right))
+                return _binary(op, walk(left), walk(right))
             case ast.BoolOp(op=ast.And(), values=items):
                 return int(all(walk(item) for item in items))
             case ast.BoolOp(op=ast.Or(), values=items):

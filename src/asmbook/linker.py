@@ -89,7 +89,7 @@ def link(
     placed: dict[int, Section] = {}
     for index, section in enumerate(elf.iter_sections()):
         flags = section["sh_flags"]
-        if not flags & SHF_ALLOC or section["sh_size"] == 0:
+        if not flags & SHF_ALLOC:
             continue
         nobits = section["sh_type"] == "SHT_NOBITS"
         data = bytearray(section["sh_size"]) if nobits else bytearray(section.data())

@@ -46,6 +46,9 @@ class AsmbookKernel(Kernel):
             self._run_cell(code)
         except (CellError, MagicError, AssemblerError, views.ViewError, checks.CheckError) as error:
             return self._fail(error)
+        except Exception as error:  # noqa: BLE001 - a bug must fail the cell, not hang the client
+            self.log.exception("asmbook internal error")
+            return self._fail(CellError("InternalError", f"asmbook bug: {error!r}"))
         return {
             "status": "ok",
             "execution_count": self.execution_count,

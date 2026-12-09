@@ -183,3 +183,15 @@ def test_interrupt_fails_the_cell_and_keeps_state(fresh: Kernel) -> None:
     assert reply["parent_header"]["msg_id"] == msg_id
     assert reply["content"]["ename"] == "Interrupted"
     assert fresh.run("%timeout 5\n%assert x4 == 4").ok
+
+
+def test_comment_only_cell_runs_nothing(fresh: Kernel) -> None:
+    reply = fresh.run("/* Code here */\n// nothing yet")
+    assert reply.ok, reply.message
+
+
+def test_assert_rejects_huge_values(fresh: Kernel) -> None:
+    for expression in ("1 << 100000", "(1 << 200) * (1 << 200)", "x0 // 0"):
+        reply = fresh.run(f"%assert {expression}")
+        assert not reply.ok
+        assert reply.content["ename"] == "CheckError"
