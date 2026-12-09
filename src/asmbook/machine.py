@@ -87,6 +87,7 @@ class Machine:
         self._placed: list[_Placed] = []
         self._current = ""
         self._checker = traps.Checker()
+        self._breakpoints: set[int] = set()
         self.cpu.map(STACK_TOP - STACK_SIZE, STACK_SIZE, writable=True, executable=False)
         self.cpu.set("sp", STACK_TOP)
         self.stack_top = STACK_TOP
@@ -145,8 +146,7 @@ class Machine:
             if section.data:
                 self.cpu.write(section.address, bytes(section.data))
             if section.executable:
-                for address in self._checker.watch(bytes(section.data), section.address):
-                    self.cpu.add_breakpoint(address)
+                self._checker.watch(bytes(section.data), section.address)
         self.symbols.update(cell.symbols)
         self._placed.append(_Placed(label, cell, lines))
         self._current = label
@@ -192,8 +192,9 @@ class Machine:
         cpu = self.cpu
         deadline = time.monotonic() + self.timeout
         written = 0
-        self._checker.enabled = self.checks
+        self._sync_breakpoints()
         self._checker.frames = []
+        self._checker.cell_end = cell.end
         resume = False
         try:
             while True:
@@ -217,15 +218,35 @@ class Machine:
                         return status
                     cpu.set("pc", stop.pc + 4)
                 if time.monotonic() > deadline:
-                    msg = f"still running after {self.timeout:g} s (endless loop?)"
-                    raise self._error_at("TimeLimit", msg, cpu.get("pc"))
+                    raise self._time_limit(cpu.get("pc"))
         except KeyboardInterrupt:
             raise self._error_at("Interrupted", "interrupted", cpu.get("pc")) from None
+
+    def _time_limit(self, pc: int) -> CellError:
+        msg = f"still running after {self.timeout:g} s (endless loop?)"
+        error = self._error_at("TimeLimit", msg, pc)
+        if self._breakpoints:
+            error.lines.append(
+                "Run-time checks slow down code that makes many calls:"
+                " %check off runs it at full speed."
+            )
+        return error
+
+    def _sync_breakpoints(self) -> None:
+        """Stop only where a check that is on needs to: off checks cost nothing."""
+        checker = self._checker
+        checker.enabled = set(self.checks)
+        wanted = {address for address in checker.watched if checker.needs_breakpoint(address)}
+        for address in self._breakpoints - wanted:
+            self.cpu.remove_breakpoint(address)
+        for address in wanted - self._breakpoints:
+            self.cpu.add_breakpoint(address)
+        self._breakpoints = wanted
 
     def _checkpoint(self, pc: int) -> None:
         """Run the checks for the watched instruction at pc, before it runs."""
         try:
-            self._checker.check(pc, self.cpu.get, self._describe)
+            self._checker.check(pc, self.cpu.get, self.cpu.get_all, self._describe)
         except traps.Violation as violation:
             error = self._error_at(violation.name, violation.message, pc)
             error.lines.extend(violation.hints)

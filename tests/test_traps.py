@@ -138,7 +138,7 @@ def test_a_fault_on_a_watched_instruction_is_still_a_fault() -> None:
     assert "line 4" in error.message
 
 
-def test_tight_loop_through_sp_is_fast() -> None:
+def test_loop_through_sp_is_checked_every_time() -> None:
     machine = Machine()
     result = machine.execute(
         "sub sp, sp, #16\nmov x0, #0\nmov x1, #50000\n"
@@ -146,3 +146,27 @@ def test_tight_loop_through_sp_is_fast() -> None:
         "add sp, sp, #16"
     )
     assert result.after["x0"] == 50000
+
+
+def test_cell_can_end_on_a_watched_instruction() -> None:
+    machine = Machine()
+    assert machine.execute("sub sp, sp, #16\nstr x0, [sp]").ran
+    assert machine.execute("mov x0, #3\nret").after["x0"] == 3
+
+
+def test_top_level_ret_after_a_bl_is_caught() -> None:
+    error = _fails(Machine(), "bl g\nb done\ng: ret\ndone: ret")
+    assert error.name == "ReturnAddressError"
+    assert "this ret does not end the cell at line 4" in error.message
+    assert any("The bl at line 1 overwrote lr." in line for line in error.lines)
+
+
+def test_time_limit_suggests_turning_checks_off() -> None:
+    machine = Machine()
+    machine.timeout = 0.2
+    error = _fails(machine, "loop: bl f\nb loop\nf: ret")
+    assert error.name == "TimeLimit"
+    assert any("%check off" in line for line in error.lines)
+    machine.checks.clear()
+    error = _fails(machine, "loop2: bl f\nb loop2")
+    assert not any("%check off" in line for line in error.lines)

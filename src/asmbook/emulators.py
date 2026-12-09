@@ -68,8 +68,14 @@ class Emulator(Protocol):
     def set(self, register: str, value: int) -> None:
         """Write a register."""
 
+    def get_all(self, registers: tuple[str, ...]) -> tuple[int, ...]:
+        """Read several x registers (or sp) at once."""
+
     def add_breakpoint(self, address: int) -> None:
         """Stop before running the instruction at `address`."""
+
+    def remove_breakpoint(self, address: int) -> None:
+        """Remove a breakpoint added with `add_breakpoint`."""
 
     def run(self, stop: int, budget: int, *, resume: bool = False) -> Stop:
         """Run from pc until `stop`, a breakpoint, a system call, a fault or `budget` instructions.
@@ -81,6 +87,8 @@ class Emulator(Protocol):
 # --- icicle --------------------------------------------------------------------------------
 
 _FLAG_REGISTERS = {"n": "NG", "z": "ZR", "c": "CY", "v": "OV"}
+_BREAKPOINT = icicle.RunStatus.Breakpoint
+_INSTRUCTION_LIMIT = icicle.RunStatus.InstructionLimit
 _FAULTS = {
     "ReadUnmapped": "read from unmapped memory",
     "WriteUnmapped": "write to unmapped memory",
@@ -212,9 +220,17 @@ class Icicle:
         """Write a register or flag."""
         self._cpu.reg_write(_FLAG_REGISTERS.get(register, register), value)
 
+    def get_all(self, registers: tuple[str, ...]) -> tuple[int, ...]:
+        """Read several x registers (or sp) at once."""
+        return tuple(map(self._cpu.reg_read, registers))
+
     def add_breakpoint(self, address: int) -> None:
         """Stop before running the instruction at `address`."""
         self._cpu.add_breakpoint(address)
+
+    def remove_breakpoint(self, address: int) -> None:
+        """Remove a breakpoint added with `add_breakpoint`."""
+        self._cpu.remove_breakpoint(address)
 
     def run(self, stop: int, budget: int, *, resume: bool = False) -> Stop:
         """Run until `stop`, a breakpoint, a system call, a fault or `budget` instructions."""
@@ -227,18 +243,18 @@ class Icicle:
             finally:
                 if had:
                     cpu.add_breakpoint(pc)
-            if _name(status) != "InstructionLimit":
+            if status != _INSTRUCTION_LIMIT:
                 return self._stop(status, stop)
             budget -= 1
         cpu.icount_limit = cpu.icount + budget
         return self._stop(cpu.run_until(stop), stop)
 
-    def _stop(self, status: object, stop: int) -> Stop:
+    def _stop(self, status: icicle.RunStatus, stop: int) -> Stop:
         cpu = self._cpu
         pc = cpu.pc
         if pc == stop:
             return Stop(StopKind.END, pc)
-        if _name(status) == "Breakpoint":
+        if status == _BREAKPOINT:
             return Stop(StopKind.BREAKPOINT, pc)
         code = _name(cpu.exception_code)
         if code == "Syscall":

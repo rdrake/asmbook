@@ -92,9 +92,13 @@ than where a wrong value shows up later. They live in `traps.py`.
   instruction classes are decoded (loads and stores are op0 = x1x0, with the
   base in bits 9:5 except for literal loads), so no disassembler is needed.
   Literal pools in code get decoded too, but they never run.
-- **Cost:** a breakpoint hit costs about 2 µs; a loop with 100,000 stack
-  accesses takes about 0.2 s. Turning checks off doesn't remove the
-  breakpoints, so it saves nothing.
+- **Cost:** a breakpoint hit costs about 2 µs, against about 20 ns for an
+  instruction run freely. A loop with 100,000 stack accesses takes about
+  0.2 s. Calls cost the most (a typical one stops six times: `bl`, two `stp`,
+  two `ldp`, `ret`): recursive fib(25), 250,000 calls, takes 3.4 s against
+  0.12 s unchecked. Lab-sized code (thousands of calls) is unaffected.
+  Breakpoints are only set for checks that are on, so `%check off` restores
+  full speed, and the time-limit error says so when checks are on.
 - **`sp`** (`BusError`): a load or store through `sp` with `sp` not a multiple
   of 16. Linux turns on the hardware's stack-alignment check for user
   programs, so the Pi should raise SIGBUS there (not yet confirmed on a
@@ -107,9 +111,11 @@ than where a wrong value shows up later. They live in `traps.py`.
   - **`lr`** (`ReturnAddressError`): a `ret` goes somewhere else. If the
     destination follows a `bl`, the message names that `bl` as the one that
     overwrote `lr`. A `ret` to an older frame's return address pops back to
-    it without complaint.
+    it without complaint. Outside any call, a `ret` must go to the cell's
+    end (where `lr` pointed when the cell started): a top-level `ret` after a
+    `bl` otherwise loops forever.
   - Frames start empty in each cell, so a cell's own top-level code is not
-    held to the convention.
+    held to the callee-saved rule.
 
 ## Errors fail the cell
 

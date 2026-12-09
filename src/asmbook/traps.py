@@ -89,7 +89,7 @@ class Frame:
     call: int  # address of the bl
     target: int  # address called
     returns_to: int
-    saved: dict[str, int]
+    saved: tuple[int, ...]  # CALLEE_SAVED at the call
 
 
 class Violation(Exception):  # noqa: N818 - named for what it reports
@@ -111,6 +111,7 @@ class Checker:
         self.enabled = set(CHECKS)
         self.watched: dict[int, Watched] = {}
         self.frames: list[Frame] = []
+        self.cell_end: int | None = None  # where a top-level ret goes: lr at the cell's start
 
     def watch(self, code: bytes, address: int) -> list[int]:
         """Decode newly linked code; return the addresses that need a breakpoint."""
@@ -118,16 +119,24 @@ class Checker:
         self.watched.update(found)
         return list(found)
 
+    def needs_breakpoint(self, address: int) -> bool:
+        """Tell whether a check that is on needs to stop at `address`."""
+        kind = self.watched[address].kind
+        if kind is Kind.SP_ACCESS:
+            return "sp" in self.enabled
+        return bool(self.enabled & {"callee", "lr"})
+
     def check(
         self,
         pc: int,
         get: Callable[[str], int],
+        get_all: Callable[[tuple[str, ...]], tuple[int, ...]],
         describe: Callable[[int], str],
     ) -> None:
         """Run the checks for the instruction at pc, before it runs.
 
-        `get` reads a register; `describe(address)` names a place in the program.
-        Raises Violation.
+        `get` reads a register and `get_all` several; `describe(address)` names a
+        place in the program. Raises Violation.
         """
         watched = self.watched.get(pc)
         if watched is None:
@@ -146,27 +155,36 @@ class Checker:
                 )
         elif watched.kind is Kind.CALL:
             target = get(f"x{watched.register}") if watched.target is None else watched.target
-            saved = {name: get(name) for name in CALLEE_SAVED}
-            self.frames.append(Frame(pc, target, pc + 4, saved))
+            self.frames.append(Frame(pc, target, pc + 4, get_all(CALLEE_SAVED)))
         else:
-            self._ret(get(f"x{watched.register}"), get, describe)
+            self._ret(get(f"x{watched.register}"), get_all, describe)
 
     def _ret(
         self,
         destination: int,
-        get: Callable[[str], int],
+        get_all: Callable[[tuple[str, ...]], tuple[int, ...]],
         describe: Callable[[int], str],
     ) -> None:
         if not self.frames:
-            return  # not inside a call this cell made: e.g. the top-level ret that ends a cell
+            if destination != self.cell_end and "lr" in self.enabled:
+                raise Violation(
+                    "ReturnAddressError",
+                    "this ret does not end the cell",
+                    self._lr_hints(destination, self.cell_end, describe),
+                )
+            return
         frame = self.frames[-1]
         if destination == frame.returns_to:
             self.frames.pop()
-            changed = [name for name, value in frame.saved.items() if get(name) != value]
-            if "callee" in self.enabled and changed:
-                shown = ", ".join(
-                    f"{name} {frame.saved[name]:#x} -> {get(name):#x}" for name in changed
-                )
+            now = get_all(CALLEE_SAVED)
+            if "callee" in self.enabled and now != frame.saved:
+                changes = [
+                    (name, old, new)
+                    for name, old, new in zip(CALLEE_SAVED, frame.saved, now, strict=True)
+                    if old != new
+                ]
+                changed = [name for name, _, _ in changes]
+                shown = ", ".join(f"{name} {old:#x} -> {new:#x}" for name, old, new in changes)
                 raise Violation(
                     "CallingConventionError",
                     f"{describe(frame.target)} returns with {', '.join(changed)} changed",
@@ -183,15 +201,20 @@ class Checker:
                 return
         if "lr" not in self.enabled:
             return
-        hints = [f"lr (x30) = {destination:#x}, not {frame.returns_to:#x}"]
+        raise Violation(
+            "ReturnAddressError",
+            f"ret in {describe(frame.target)} does not return to its caller"
+            f" ({describe(frame.call)})",
+            self._lr_hints(destination, frame.returns_to, describe),
+        )
+
+    def _lr_hints(
+        self, destination: int, expected: int | None, describe: Callable[[int], str]
+    ) -> list[str]:
+        hints = [f"lr (x30) = {destination:#x}, not {expected or 0:#x}"]
         overwritten = self.watched.get(destination - 4)
         if overwritten is not None and overwritten.kind is Kind.CALL:
             hints.append(f"The bl at {describe(destination - 4)} overwrote lr.")
         hints.append("Save lr before calling another function, e.g. stp x29, x30, [sp, #-16]!")
         hints.append("at the start and ldp x29, x30, [sp], #16 before the ret.")
-        raise Violation(
-            "ReturnAddressError",
-            f"ret in {describe(frame.target)} does not return to its caller"
-            f" ({describe(frame.call)})",
-            hints,
-        )
+        return hints
