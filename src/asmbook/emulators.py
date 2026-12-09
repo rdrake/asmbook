@@ -34,6 +34,7 @@ class StopKind(Enum):
     LIMIT = "limit"  # the instruction budget ran out
     SYSCALL = "syscall"  # an `svc` instruction; pc points at it
     FAULT = "fault"  # a memory fault or an invalid instruction
+    BREAKPOINT = "breakpoint"  # pc is at a breakpoint; the instruction has not run
 
 
 @dataclass(frozen=True)
@@ -67,13 +68,27 @@ class Emulator(Protocol):
     def set(self, register: str, value: int) -> None:
         """Write a register."""
 
-    def run(self, stop: int, budget: int) -> Stop:
-        """Run from pc until `stop`, a system call, a fault or `budget` instructions."""
+    def get_all(self, registers: tuple[str, ...]) -> tuple[int, ...]:
+        """Read several x registers (or sp) at once."""
+
+    def add_breakpoint(self, address: int) -> None:
+        """Stop before running the instruction at `address`."""
+
+    def remove_breakpoint(self, address: int) -> None:
+        """Remove a breakpoint added with `add_breakpoint`."""
+
+    def run(self, stop: int, budget: int, *, resume: bool = False) -> Stop:
+        """Run from pc until `stop`, a breakpoint, a system call, a fault or `budget` instructions.
+
+        With `resume`, the instruction at pc runs even if a breakpoint is there.
+        """
 
 
 # --- icicle --------------------------------------------------------------------------------
 
 _FLAG_REGISTERS = {"n": "NG", "z": "ZR", "c": "CY", "v": "OV"}
+_BREAKPOINT = icicle.RunStatus.Breakpoint
+_INSTRUCTION_LIMIT = icicle.RunStatus.InstructionLimit
 _FAULTS = {
     "ReadUnmapped": "read from unmapped memory",
     "WriteUnmapped": "write to unmapped memory",
@@ -205,18 +220,51 @@ class Icicle:
         """Write a register or flag."""
         self._cpu.reg_write(_FLAG_REGISTERS.get(register, register), value)
 
-    def run(self, stop: int, budget: int) -> Stop:
-        """Run until `stop`, a system call, a fault or `budget` instructions."""
+    def get_all(self, registers: tuple[str, ...]) -> tuple[int, ...]:
+        """Read several x registers (or sp) at once."""
+        return tuple(map(self._cpu.reg_read, registers))
+
+    def add_breakpoint(self, address: int) -> None:
+        """Stop before running the instruction at `address`."""
+        self._cpu.add_breakpoint(address)
+
+    def remove_breakpoint(self, address: int) -> None:
+        """Remove a breakpoint added with `add_breakpoint`."""
+        self._cpu.remove_breakpoint(address)
+
+    def run(self, stop: int, budget: int, *, resume: bool = False) -> Stop:
+        """Run until `stop`, a breakpoint, a system call, a fault or `budget` instructions."""
         cpu = self._cpu
+        if resume:  # icicle won't step past a breakpoint: lift it for one instruction
+            pc = cpu.pc
+            had = cpu.remove_breakpoint(pc)
+            try:
+                status = cpu.step(1)
+            finally:
+                if had:
+                    cpu.add_breakpoint(pc)
+            if status != _INSTRUCTION_LIMIT:
+                return self._stop(status, stop)
+            budget -= 1
         cpu.icount_limit = cpu.icount + budget
-        cpu.run_until(stop)
+        return self._stop(cpu.run_until(stop), stop)
+
+    def _stop(self, status: icicle.RunStatus, stop: int) -> Stop:
+        cpu = self._cpu
         pc = cpu.pc
         if pc == stop:
             return Stop(StopKind.END, pc)
-        code = str(cpu.exception_code).rsplit(".", 1)[-1]
+        if status == _BREAKPOINT:
+            return Stop(StopKind.BREAKPOINT, pc)
+        code = _name(cpu.exception_code)
         if code == "Syscall":
             return Stop(StopKind.SYSCALL, pc)
         if code in {"InstructionLimit", "NoException"}:
             return Stop(StopKind.LIMIT, pc)
         detail = _FAULTS.get(code, f"emulator stopped ({code})")
         return Stop(StopKind.FAULT, pc, detail, cpu.exception_value)
+
+
+def _name(value: object) -> str:
+    """Return an icicle enum member's name: `RunStatus.Breakpoint` -> "Breakpoint"."""
+    return str(value).rsplit(".", 1)[-1]

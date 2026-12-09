@@ -6,7 +6,7 @@ from typing import Any
 
 from ipykernel.kernelbase import Kernel
 
-from asmbook import __version__, checks, views
+from asmbook import __version__, checks, traps, views
 from asmbook.assemblers import AssemblerError
 from asmbook.cells import Magic, MagicError, parse
 from asmbook.machine import CellError, Machine, RunResult
@@ -105,6 +105,29 @@ class AsmbookKernel(Kernel):
                 msg = f"line {magic.line}: usage: %timeout <seconds, up to 600>"
                 raise MagicError(msg)
             machine.timeout = seconds
+        elif magic.name == "check":
+            self._check(machine, magic)
+
+    def _check(self, machine: Machine, magic: Magic) -> None:
+        """`%check on|off [names...]` turns run-time checks on or off; `%check` lists them."""
+        if magic.args:
+            switch, *names = magic.args
+            unknown = [name for name in names if name not in traps.CHECKS]
+            if switch not in {"on", "off"} or unknown:
+                known = ", ".join(traps.CHECKS)
+                msg = f"line {magic.line}: usage: %check [on|off] [names...] (names: {known})"
+                raise MagicError(msg)
+            chosen = set(names or traps.CHECKS)
+            if switch == "on":
+                machine.checks |= chosen
+            else:
+                machine.checks -= chosen
+            return
+        lines = [
+            f"{'on ' if name in machine.checks else 'off'}  {name}: {about}"
+            for name, about in traps.CHECKS.items()
+        ]
+        self._stream("stdout", "\n".join(lines) + "\n")
 
     def _after(self, machine: Machine, magic: Magic, changed: set[str]) -> None:
         if magic.name == "regs":

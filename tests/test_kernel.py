@@ -202,3 +202,23 @@ def test_assert_rejects_huge_values(fresh: Kernel) -> None:
         reply = fresh.run(f"%assert {expression}")
         assert not reply.ok
         assert reply.content["ename"] == "CheckError"
+
+
+def test_run_time_checks_fail_the_cell_and_can_be_turned_off(fresh: Kernel) -> None:
+    assert fresh.run("%%define\nclobber: add x19, x19, #1\nret").ok
+    reply = fresh.run("bl clobber")
+    assert reply.content["ename"] == "CallingConventionError"
+    assert "clobber (cell [" in reply.content["evalue"]
+    assert fresh.run("%check off callee").ok
+    assert fresh.run("bl clobber").ok
+    listing = fresh.run("%check")
+    assert "off  callee" in listing.stdout
+    assert "on   sp" in listing.stdout
+    assert fresh.run("%check on").ok
+    assert fresh.run("bl clobber").content["ename"] == "CallingConventionError"
+
+
+def test_check_magic_usage(fresh: Kernel) -> None:
+    reply = fresh.run("%check off nosuch")
+    assert reply.content["ename"] == "MagicError"
+    assert "names: sp, callee, lr" in reply.content["evalue"]
