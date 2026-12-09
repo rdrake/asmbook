@@ -421,3 +421,72 @@ line.insn         # mnemonic, operands, cond, sets_flags, reads, writes
   fields and the rotated 8-bit immediate, which explains *why*
   `mov r0, #0x12345` won't encode. Neither LLVM nor capstone exposes named
   fields, so it would be our own table of a few encoding classes.
+
+## Decision (2026-12-09): AArch64, pluggable, MVP first
+
+The owner chose:
+
+- **Instruction set:** **AArch64**, if it's possible; the existing lab code
+  should need at most minimal changes.
+- **Engines:** **pluggable**.
+- **Scope:** an **MVP** first, keeping room for the encoding explainer
+  later.
+- **License and name:** **MIT**, and the name **`asmbook`** (renaming later
+  is fine).
+- **unicorn:** acceptable as a **test-only** dependency.
+
+### AArch64 feasibility (`prototypes/a64/`)
+
+**Pipeline:** assembler → our Python linker (`a64/link.py`) → icicle
+`aarch64`.
+
+**What runs:** the test program, `svc` write (x8 = 64) and exit (x8 = 93),
+Lab 10's loop, and a cross-cell call and data via `ldr x1, =tbl` and
+`adrp`/`:lo12:`. Undefined labels are caught, and a fault gives its address.
+
+**Results by platform:**
+
+| Platform | Assembler | Per cell | Link | Notes |
+|---|---|---|---|---|
+| macOS (Apple silicon) | `clang --target=aarch64-linux-gnu` (preinstalled) | about 17 ms | about 1 ms | icicle JIT works |
+| Linux arm64 (trixie, 4K pages) | native GNU `as` 2.44 (what the Pi has) | **1.5 ms** | about 1 ms | icicle **JIT fails** (`JitError`, as with A32); JIT off passes everything |
+| Linux arm64 | clang 19 | 7–9 ms | | |
+| Linux arm64 | llvm-mc 19 | about 5 ms | | |
+
+**Lab 10 in AArch64:** the code needs only the `r` registers renamed to `w`
+(32-bit) or `x` (64-bit). `cmp`, `ble`, `blt` and `b` work as written: both
+LLVM and GNU accept `blt` as well as `b.lt`. The lab's own comment already
+says "register w0".
+
+**Assembler errors:** GNU `as` reports all errors with line numbers, and
+adds "did you mean" hints (`add w0, w1, x2` → `add w0, w1, w2`). clang
+reports all errors with line, column and caret.
+
+**Linker:** 14 AArch64 relocation kinds cover branches, calls, `cbz`/`tbz`,
+`adr`/`adrp`, `:lo12:` adds and loads, `movz`/`movk` and data words. Each is
+a few lines.
+
+### A bug in Ghidra's AArch64 spec, which icicle uses
+
+- **The bug:** Ghidra's `AARCH64base.sinc` (still so on `master`) defines
+  64-bit `LDR Xt, <literal>` as `Rt_GPR64 = *:4 AddrLoc19;`, a 4-byte load.
+  icicle honours the `:4`, so `ldr x0, =-77` gives `0xffffffb3` and
+  `ldr x0, =0x123456789` gives `0x23456789`.
+- **Where it doesn't show:** pypcode's compiled spec loads 8 bytes, and
+  unicorn is correct.
+- **Effect:** on the 13-snippet AArch64 differential test, icicle agrees
+  with unicorn on 11. With a one-character fix (`*:8`) it agrees on all 13,
+  JIT on or off, on macOS and Linux arm64.
+- **How to apply the fix:** icicle compiles SLEIGH at start-up from
+  `$GHIDRA_SRC`, which is why a fresh CPU takes about 40 ms. So the kernel
+  copies icicle's `AARCH64` spec directory, applies the fix, and points
+  `GHIDRA_SRC` at the copy. The fix must assert that the original line is
+  still there, so an upstream change is noticed (`a64/patch_spec.py`).
+- **Upstream:** worth reporting to Ghidra; that needs the owner's OK.
+
+### Open design point: cells that only define subroutines
+
+A cell runs from its first instruction, with `lr` set to the cell's end, so
+a top-level `ret` ends the cell cleanly. A cell that starts with
+`twice: add x0, x0, x0; ret` therefore *runs* `twice` once. The MVP will add
+an explicit way to assemble a cell without running it.
