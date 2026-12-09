@@ -104,9 +104,11 @@ default and can be turned off (`%check`).
 
 ## Suggested first slice
 
-1. `sp` alignment check (fidelity with the Pi).
-2. Recording plus the `%%trace` table.
-3. Calling-convention checks.
+1. `sp` alignment check (fidelity with the Pi). **Done** (#4).
+2. Recording plus the `%%trace` table. **Done**: `%%trace` records while it
+   runs; a recording of every cell, for the stepper, is still to come.
+3. Calling-convention checks. **Done** (#4): callee-saved registers and
+   `lr`; reading never-written registers, `x18` and the w/x hints are not.
 4. `%listing` and pointers in `%mem` / `%stack`.
 
 Second slice: the stepper, predict first, `%explain` and `%encode`, all on the

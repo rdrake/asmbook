@@ -10,6 +10,7 @@ from asmbook import __version__, checks, traps, views
 from asmbook.assemblers import AssemblerError
 from asmbook.cells import Magic, MagicError, parse
 from asmbook.machine import CellError, Machine, RunResult
+from asmbook.trace import Trace
 
 
 class AsmbookKernel(Kernel):
@@ -73,13 +74,22 @@ class AsmbookKernel(Kernel):
         for magic in cell.before():
             self._before(machine, magic)
         result: RunResult | None = None
+        recorded, fmt = None, "auto"
+        if cell.cell_magic == "trace":
+            rows, fmt = views.parse_trace_args(cell.cell_args)
+            recorded = Trace(limit=rows)
         if cell.has_source:
-            result = machine.execute(
-                cell.source,
-                label=f"cell [{self.execution_count}]",
-                run=cell.cell_magic != "define",
-                output=self._stream,
-            )
+            try:
+                result = machine.execute(
+                    cell.source,
+                    label=f"cell [{self.execution_count}]",
+                    run=cell.cell_magic != "define",
+                    output=self._stream,
+                    trace=recorded,
+                )
+            finally:  # a failed cell still shows the steps that led to the failure
+                if recorded is not None and recorded.rows:
+                    self._show(views.trace(machine, recorded, fmt))
             for warning in result.warnings:
                 self._stream("stderr", warning + "\n")
             if result.exit_status:

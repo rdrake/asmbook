@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import hashlib
 import importlib.metadata
 import os
 import shutil
@@ -77,6 +78,16 @@ class Emulator(Protocol):
     def remove_breakpoint(self, address: int) -> None:
         """Remove a breakpoint added with `add_breakpoint`."""
 
+    @property
+    def icount(self) -> int:
+        """Instructions run since the CPU was created."""
+
+    def step(self, stop: int) -> Stop:
+        """Run the one instruction at pc, even if a breakpoint is there.
+
+        Returns LIMIT when it ran normally, or END if it reached `stop`.
+        """
+
     def run(self, stop: int, budget: int, *, resume: bool = False) -> Stop:
         """Run from pc until `stop`, a breakpoint, a system call, a fault or `budget` instructions.
 
@@ -88,7 +99,6 @@ class Emulator(Protocol):
 
 _FLAG_REGISTERS = {"n": "NG", "z": "ZR", "c": "CY", "v": "OV"}
 _BREAKPOINT = icicle.RunStatus.Breakpoint
-_INSTRUCTION_LIMIT = icicle.RunStatus.InstructionLimit
 _FAULTS = {
     "ReadUnmapped": "read from unmapped memory",
     "WriteUnmapped": "write to unmapped memory",
@@ -103,32 +113,61 @@ _FAULTS = {
     "DivisionException": "division error",
 }
 
-# icicle compiles Ghidra's SLEIGH spec when a CPU is created. Its compiler reads
-# 64-bit LDR (literal) as a 4-byte load; Ghidra's own compiler loads 8 bytes, as the
-# architecture does. We run icicle on a copy of the spec with that one line made
-# explicit. See docs/engine-evaluation.md.
-_SPEC_LINE = (
-    ":ldr Rt_GPR64, AddrLoc19\nis size.ldstr=1 & b_2729=3 & v=0 & b_2425=0 & AddrLoc19 "
-    "& Rt_GPR64\n{\n\tRt_GPR64 = *:4 AddrLoc19;"
+# icicle compiles Ghidra's SLEIGH spec when a CPU is created. We run it on a copy of
+# the spec with these lines fixed; see docs/engine-evaluation.md.
+# - icicle's compiler reads 64-bit LDR (literal) as a 4-byte load; Ghidra's own
+#   compiler loads 8 bytes, as the architecture does. Made explicit here.
+# - The spec stores all 32 bits of the register for STLRB and STLRH, clobbering the
+#   3 or 2 bytes after the byte or half-word (STXRB, STLURB and the rest truncate).
+_SPEC_FIXES = (
+    (
+        (
+            ":ldr Rt_GPR64, AddrLoc19\nis size.ldstr=1 & b_2729=3 & v=0 & b_2425=0 & AddrLoc19 "
+            "& Rt_GPR64\n{\n\tRt_GPR64 = *:4 AddrLoc19;"
+        ),
+        "*:4 AddrLoc19;",
+        "*:8 AddrLoc19;",
+    ),
+    (
+        (
+            ":stlrb Rt_GPR32, addrReg\nis size.ldstr=0 & b_2429=0x8 & b_23=1 & L=0 & b_21=0 "
+            "& b_15=1 & addrReg & Rt_GPR32\n{\n\t*addrReg = Rt_GPR32;"
+        ),
+        "= Rt_GPR32;",
+        "= Rt_GPR32:1;",
+    ),
+    (
+        (
+            ":stlrh Rt_GPR32, addrReg\nis size.ldstr=1 & b_2429=0x8 & b_23=1 & L=0 & b_21=0 "
+            "& b_15=1 & addrReg & Rt_GPR32\n{\n\t*addrReg = Rt_GPR32;"
+        ),
+        "= Rt_GPR32;",
+        "= Rt_GPR32:2;",
+    ),
 )
+# Part of the cache directory's name, so a changed fix list never reuses an old build.
+_FIXES_ID = hashlib.sha256(repr(_SPEC_FIXES).encode()).hexdigest()[:12]
 _spec_root: Path | None = None
 
 
 class SpecError(RuntimeError):
-    """icicle's bundled spec is not the one the fix was written for."""
+    """icicle's bundled spec is not the one the fixes were written for."""
 
 
 def _build_spec(into: Path) -> None:
-    """Copy icicle's AArch64 spec into `into` and apply the fix."""
+    """Copy icicle's AArch64 spec into `into` and apply the fixes."""
     source = Path(icicle.__file__).parent / "Ghidra" / "Processors" / "AARCH64"
     target = into / "Ghidra" / "Processors" / "AARCH64"
     shutil.copytree(source, target)
     sinc = target / "data" / "languages" / "AARCH64base.sinc"
     text = sinc.read_text(encoding="utf-8")
-    if text.count(_SPEC_LINE) != 1:
-        msg = "icicle's AArch64 spec changed: re-check the LDR (literal) fix in emulators.py"
-        raise SpecError(msg)
-    sinc.write_text(text.replace(_SPEC_LINE, _SPEC_LINE.replace("*:4", "*:8")), encoding="utf-8")
+    for line, wrong, right in _SPEC_FIXES:
+        if text.count(line) != 1:
+            name = line.split(maxsplit=1)[0]
+            msg = f"icicle's AArch64 spec changed: re-check the {name} fix in emulators.py"
+            raise SpecError(msg)
+        text = text.replace(line, line.replace(wrong, right))
+    sinc.write_text(text, encoding="utf-8")
 
 
 def _private(path: Path) -> bool:
@@ -157,7 +196,7 @@ def _patched_spec() -> Path:
         return _spec_root
     version = importlib.metadata.version("icicle-emu")
     user = os.getuid() if hasattr(os, "getuid") else 0
-    root = Path(tempfile.gettempdir()) / f"asmbook-ghidra-{version}-{user}"
+    root = Path(tempfile.gettempdir()) / f"asmbook-ghidra-{version}-{_FIXES_ID}-{user}"
     if not root.exists():
         building = Path(tempfile.mkdtemp(prefix="asmbook-ghidra-build-"))  # mode 0700
         try:
@@ -191,6 +230,7 @@ class Icicle:
         """Create a CPU with no memory mapped."""
         os.environ["GHIDRA_SRC"] = str(_patched_spec())
         self._cpu = icicle.Icicle(arch.ICICLE_ARCH, jit=False)
+        self._names: dict[tuple[str, ...], tuple[str, ...]] = {}
 
     def map(self, address: int, size: int, *, writable: bool, executable: bool) -> None:
         """Map zeroed memory."""
@@ -221,8 +261,28 @@ class Icicle:
         self._cpu.reg_write(_FLAG_REGISTERS.get(register, register), value)
 
     def get_all(self, registers: tuple[str, ...]) -> tuple[int, ...]:
-        """Read several x registers (or sp) at once."""
-        return tuple(map(self._cpu.reg_read, registers))
+        """Read several registers or flags at once."""
+        names = self._names.get(registers)
+        if names is None:
+            names = self._names[registers] = tuple(_FLAG_REGISTERS.get(r, r) for r in registers)
+        return tuple(map(self._cpu.reg_read, names))
+
+    @property
+    def icount(self) -> int:
+        """Instructions run since the CPU was created."""
+        return self._cpu.icount
+
+    def step(self, stop: int) -> Stop:
+        """Run the one instruction at pc, even if a breakpoint is there."""
+        cpu = self._cpu
+        pc = cpu.pc
+        had = cpu.remove_breakpoint(pc)  # icicle won't step past a breakpoint
+        try:
+            status = cpu.step(1)
+        finally:
+            if had:
+                cpu.add_breakpoint(pc)
+        return self._stop(status, stop)
 
     def add_breakpoint(self, address: int) -> None:
         """Stop before running the instruction at `address`."""
@@ -235,16 +295,10 @@ class Icicle:
     def run(self, stop: int, budget: int, *, resume: bool = False) -> Stop:
         """Run until `stop`, a breakpoint, a system call, a fault or `budget` instructions."""
         cpu = self._cpu
-        if resume:  # icicle won't step past a breakpoint: lift it for one instruction
-            pc = cpu.pc
-            had = cpu.remove_breakpoint(pc)
-            try:
-                status = cpu.step(1)
-            finally:
-                if had:
-                    cpu.add_breakpoint(pc)
-            if status != _INSTRUCTION_LIMIT:
-                return self._stop(status, stop)
+        if resume:
+            stepped = self.step(stop)
+            if stepped.kind is not StopKind.LIMIT:
+                return stepped
             budget -= 1
         cpu.icount_limit = cpu.icount + budget
         return self._stop(cpu.run_until(stop), stop)

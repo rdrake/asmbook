@@ -12,9 +12,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from asmbook import arch
+from asmbook.trace import DEFAULT_ROWS, MAX_ROWS
 
 if TYPE_CHECKING:
     from asmbook.machine import Machine
+    from asmbook.trace import Row, Trace, Write
 
 FORMATS = ("dec", "signed", "hex", "bin", "char")
 UNITS = {"b": 1, "h": 2, "w": 4, "g": 8}
@@ -208,3 +210,83 @@ def stack(machine: Machine, args: list[str]) -> View:
         lines.append(f"{address:#010x}:  {format_value(value, 8, fmt)}{marker}")
     text = "\n".join(lines)
     return View(text, f"<pre>{html.escape(text)}</pre>")
+
+
+TRACE_FORMATS = ("auto", "dec", "signed", "hex")
+
+
+def _traced(value: int, size: int, fmt: str) -> str:
+    if fmt == "auto":  # small numbers in decimal, addresses and big values in hex
+        return str(value) if value < 0x10000 else f"{value:#x}"
+    if fmt == "hex":
+        return f"{value:#x}"
+    return format_value(value, size, fmt)
+
+
+def _memory(write: Write, fmt: str) -> str:
+    unit = min(len(write.new), 8)
+    old, new = (
+        ", ".join(
+            _traced(int.from_bytes(data[i : i + unit], "little"), unit, fmt)
+            for i in range(0, len(data), unit)
+        )
+        for data in (write.old, write.new)
+    )
+    return f"[{write.address:#x}] {len(write.new)} bytes: {old} → {new}"
+
+
+def _changes(row: Row, fmt: str) -> list[str]:
+    changes = [
+        f"{name}: {_traced(old, 8, fmt)} → {_traced(new, 8, fmt)}"
+        for name, old, new in row.registers
+    ]
+    if row.flags:
+        changes.append(f"nzcv: {row.flags[0]} → {row.flags[1]}")
+    if row.write:
+        changes.append(_memory(row.write, fmt))
+    return changes
+
+
+def parse_trace_args(args: list[str]) -> tuple[int, str]:
+    """`%%trace [rows] [auto|dec|signed|hex]` → (rows, format)."""
+    rows, fmt = DEFAULT_ROWS, "auto"
+    for arg in args:
+        if arg in TRACE_FORMATS:
+            fmt = arg
+        elif arg.isdigit() and 0 < int(arg) <= MAX_ROWS:
+            rows = int(arg)
+        else:
+            msg = f"usage: %%trace [rows, up to {MAX_ROWS}] [{'|'.join(TRACE_FORMATS)}]"
+            raise ViewError(msg)
+    return rows, fmt
+
+
+def trace(machine: Machine, recorded: Trace, fmt: str) -> View:
+    """Render the `%%trace` table: one row per instruction, with what it changed."""
+    table = []
+    for row in recorded.rows:
+        line, source = machine.locate(row.pc)
+        table.append((line, source, _changes(row, fmt)))
+    more = recorded.executed - len(recorded.rows)
+    note = f"… {more} more instructions ran (show more with %%trace <rows>)" if more > 0 else ""
+    if not table:
+        return View("(no instructions ran)", "<i>(no instructions ran)</i>")
+    line_width = max(len("line"), *(len(line) for line, _, _ in table))
+    source_width = max(len("instruction"), *(len(source) for _, source, _ in table))
+    lines = [f"{'line':>{line_width}}  {'instruction':<{source_width}}  changes"]
+    lines.extend(
+        f"{line:>{line_width}}  {source:<{source_width}}  {'; '.join(changes)}".rstrip()
+        for line, source, changes in table
+    )
+    if note:
+        lines.append(note)
+    style = "font-family:monospace;padding:0 1em 0 0;text-align:left;vertical-align:top"
+    body = "".join(
+        f'<tr><td style="{style};text-align:right">{html.escape(line)}</td>'
+        f'<td style="{style}">{html.escape(source)}</td>'
+        f'<td style="{style}">{"<br>".join(html.escape(c) for c in changes)}</td></tr>'
+        for line, source, changes in table
+    )
+    head = "".join(f'<th style="{style}">{h}</th>' for h in ("line", "instruction", "changes"))
+    tail = f"<p><i>{html.escape(note)}</i></p>" if note else ""
+    return View("\n".join(lines), f"<table><tr>{head}</tr>{body}</table>{tail}")

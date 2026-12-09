@@ -222,3 +222,18 @@ def test_check_magic_usage(fresh: Kernel) -> None:
     reply = fresh.run("%check off nosuch")
     assert reply.content["ename"] == "MagicError"
     assert "names: sp, callee, lr" in reply.content["evalue"]
+
+
+def test_trace_cell_shows_a_table(fresh: Kernel) -> None:
+    reply = fresh.run("%%trace\nmov x0, #5\ncmp x0, #5")
+    assert reply.ok, reply.message
+    table = reply.displays[0]
+    assert "x0: 0 → 5" in table
+    assert "nzcv: 0000 → 0110" in table
+
+
+def test_trace_is_shown_before_the_error(fresh: Kernel) -> None:
+    reply = fresh.run("%%trace 5 hex\nmov x1, #8\nldr x0, [x1]")
+    assert reply.content["ename"] == "Fault"
+    assert "x1: 0x0 → 0x8" in reply.displays[0]
+    assert fresh.run("%%trace lots\nnop").content["ename"] == "ViewError"

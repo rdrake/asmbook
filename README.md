@@ -89,6 +89,7 @@ You also need an AArch64 assembler, and asmbook uses the first that works:
 | `%timeout <seconds>` | run-time limit (default 5 s) |
 | `%check [on\|off] [sp callee lr]` | turn run-time checks on or off (all, or those named); alone, list them |
 | `%%define` (first line) | assemble and keep labels, but don't run |
+| `%%trace [rows] [auto\|dec\|signed\|hex]` (first line) | run one instruction at a time and show a table: each line, the registers it changed, flags, and memory written (first 100 rows by default) |
 
 **Example notebooks** are in [`examples/`](examples/): a tour of the
 features, and Lab 10 ported to AArch64. Every example runs top to bottom in
