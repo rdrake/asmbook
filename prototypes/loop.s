@@ -1,0 +1,2 @@
+.text
+loop: b loop
